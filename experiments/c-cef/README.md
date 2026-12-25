@@ -44,3 +44,4 @@ scripts/machine-lock measure -- node experiments/c-cef/verify/4-crash.mjs
 - `app/main.swift` 窓、切替、`policy`、記録。
 - `app/Bridge.mm` CEF の C++ を Swift から呼ぶ層と、通知の橋渡し。
 - `app/helper.cc` GPU、描画などの子プロセス。全部これ1つから作る。
+- `gmail/` 本物のアカウントで Gmail を試すための起動スクリプトと、その組み立て。`install` は動いているアプリを終了させてから入れ替える。
