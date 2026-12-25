@@ -1,0 +1,10 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T02:08:46Z	start	test/baseline の作業を始めた	このログはこの実行が新規に作った	branch test/baseline, base 97bbaa9	open
+2026-12-25T02:08:46Z	fetch	7.1.2 と 7.2.3 の公式 dmg を取得し、sha256、公証、署名者を確かめた	基準のアプリが公式配布物だと示すため	~/multichat-lab/ferdium-7.1.2, ~/multichat-lab/ferdium-7.2.3	sha256 は指示の値と一致。spctl は両方 Notarized Developer ID
+2026-12-25T02:08:46Z	incident	sfltool dumpbtm を実行し、管理者認証の画面を持ち主の画面に約2分半出した	ログイン項目を読むだけのつもりで、認証が要ると確かめずに動かした	SecurityAgent pid 77633 が同時刻に起動。止めたあと窓の一覧に認証画面なし	自分のプロセスだけ止めた。設定は変えていない。以後 sfltool は使わない
+2026-12-25T02:08:46Z	isolation	公式アプリをそのまま別の場所で起動しない	/Applications の外だと移動を促す画面が出て、既定のボタンが持ち主の Ferdium.app を置き換える。初回起動はログイン項目 Ferdium も足す	ferdium-app 7.1.2 src/enforce-macos-app-location.ts, src/stores/AppStore.ts:834	写しに専用の bundle identifier を付け、危ない呼び出しを無効にして署名し直す
+2026-12-25T02:09:38Z	isolation	公式の写し official/Ferdium.app 2つの削除と LaunchServices の登録解除を拒否され、そのまま残した	展開しただけで ferdium:// の候補として登録された。消すつもりだったが許可されなかった	lsregister -dump に official/Ferdium.app が2件。ferdium:// と bundle id の解決先は /Applications/Ferdium.app のまま	残っている。持ち主に報告する
+2026-12-25T02:14:27Z	isolation	写しに専用の bundle identifier を付け、ferdium:// の登録とアプリの移動の呼び出しを同じ長さの読むだけの呼び出しに替え、カメラ・マイク・apple-events の entitlement を外した	持ち主の設定を書き換える経路を、設定ではなく作りで塞ぐため	bench/targets/build-ferdium, ~/multichat-lab/ferdium-*/build.json	両版とも codesign --verify --deep --strict に合格
+2026-12-25T02:14:27Z	isolation	初回は、持ち主のデータに触れたプロセスを macOS が殺す sandbox の中で起動する	拒否の記録はログに出なかった。殺す規則なら、生き残ることが触れていない証拠になる	bench/targets/owner.py kill_profile。試験用のフォルダで読み書きとも rc=137 を確認	道具は動く。アプリの起動はこれから
+2026-12-25T02:14:27Z	incident	sandbox の試験で、持ち主の com.google.Chrome の設定に試験用のキーを書こうとした	拒否されることの確認を、持ち主の設定でやってしまった。専用の名前でやるべきだった	defaults は Could not write domain。直後の defaults read で multichatProbe は存在しない	書き込みは起きていない
+2026-12-25T02:14:27Z	policy	Ferdium の3条件を、常駐は既定、抑制は5分ごとの休止と復帰、休止は10秒で破棄し自動復帰なし、にした	Ferdium には裏のサービスを遅くするだけの設定がない。休止は既定で無効	ferdium-app v7.1.2 src/config.ts DEFAULT_SERVICE_SETTINGS, src/stores/ServicesStore.ts:269	実機での確認はこれから
