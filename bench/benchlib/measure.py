@@ -14,7 +14,7 @@ from .load import LIMIT, Load, peaks
 from .membership import descendants, identity
 from .probe import Probe, uptime_ns
 from .services import COLORS
-from .session import UserActive
+from .session import Unusable, UserActive
 from .stats import percentile
 from .target import App
 
@@ -55,9 +55,24 @@ class Run:
         self.display = probe.call("display")
         self.region = None
         self.placed = None
+        self.blocked = set()
+
+    @contextlib.contextmanager
+    def noticing_strangers(self):
+        """Notes what kept the app from being seen, unless it was the app itself."""
+        try:
+            yield
+        except Unusable as error:
+            self.blocked.add(str(error))
+            raise
+        except windows.Hidden as error:
+            if error.window["pid"] not in {pid for pid, _ in self.app.seen}:
+                self.blocked.add(error.window["owner"])
+            raise
 
     def check_session(self):
-        self.session.check(self.probe)
+        with self.noticing_strangers():
+            self.session.check(self.probe)
         self.load.sample()
 
     def watch(self, region, keep):
@@ -75,7 +90,8 @@ class Run:
 
     def launch(self):
         """From `open` to the first frame that shows the first service."""
-        windows.check_clear([w for w in self.probe.call("windows") if w["layer"] > 0], self.target.window or windows.always_covered(self.display))
+        with self.noticing_strangers():
+            windows.check_clear([w for w in self.probe.call("windows") if w["layer"] > 0], self.target.window or windows.always_covered(self.display))
         self.watch(self.whole_display(), 60 * self.target.startup_seconds)
         time.sleep(0.3)
         frames = self.probe.call("frames", since=0)["frames"]
@@ -123,8 +139,12 @@ class Run:
     def window_rect(self):
         return windows.main_window(self.probe.call("windows"), self.pids(), self.placed)["rect"]
 
-    def check_view(self):
+    def look(self):
         windows.check_view(self.probe.call("windows"), self.pids(), self.placed)
+
+    def check_view(self):
+        with self.noticing_strangers():
+            self.look()
 
     def body_rect(self, window):
         top, left, right, bottom = self.target.body
@@ -134,7 +154,7 @@ class Run:
     def bring_to_front(self):
         for _ in range(20):
             with contextlib.suppress(Failed):
-                return self.check_view()
+                return self.look()
             self.probe.call("activate", pid=self.app.main["pid"])
             time.sleep(0.1)
         self.check_view()
@@ -427,7 +447,8 @@ def measure(probe, target, recorder, mock, options, session):
             recorder.write("quit", killed=run.app.quit())
         # After quit, which finds the processes of an app that failed before its first step.
         busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
-        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], touched=touched, load=os.getloadavg())
+        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], touched=touched,
+                       blocked=sorted(run.blocked), load=os.getloadavg())
 
 
 def wanted(options):

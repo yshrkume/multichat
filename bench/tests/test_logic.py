@@ -224,10 +224,10 @@ class ReportTest(unittest.TestCase):
         self.assertIn("値なし（失敗 1/1）", self.line(rows, "合計"))
         self.assertIn("値なし（3 回、失敗 3）", self.line(rows, "切替 (ms) p95"))
 
-    def attempt(self, number, attempt, value, *noisy, touched=False):
+    def attempt(self, number, attempt, value, *noisy, touched=False, blocked=()):
         noisy = [{"name": name, "percent": percent} for name, percent in noisy]
         return [{"target": "a", "round": number, "attempt": attempt, "metric": "memory_mib", "value": value},
-                {"target": "a", "round": number, "attempt": attempt, "metric": "load", "noisy": noisy, "touched": touched}]
+                {"target": "a", "round": number, "attempt": attempt, "metric": "load", "noisy": noisy, "touched": touched, "blocked": blocked}]
 
     def test_a_noisy_run_is_replaced_by_its_repeat(self):
         rows = self.attempt(0, 0, 100.0) + self.attempt(1, 0, 900.0, ("mysqld", 99.4)) + self.attempt(1, 1, 200.0)
@@ -241,11 +241,12 @@ class ReportTest(unittest.TestCase):
         self.assertIn("負荷 2（mysqld 99%、node 60%）", self.line(rows, "外した回"))
 
     def test_a_run_cut_short_from_outside_is_left_out_and_measured_again(self):
-        rows = self.attempt(0, 0, 900.0, touched=True) + self.attempt(1, 0, 800.0)[:1] + self.attempt(2, 0, 100.0)
+        rows = self.attempt(0, 0, 900.0, touched=True) + self.attempt(1, 0, 800.0)[:1] + self.attempt(2, 0, 100.0) \
+            + self.attempt(1, 1, 700.0, blocked=["Finder"])
         self.assertIn("100（100–100、1 回）", self.line(rows, "合計"))
-        self.assertIn("持ち主の入力 1、途中で停止 1", self.line(rows, "外した回"))
+        self.assertIn("持ち主の入力 1、画面が隠れた 1（Finder）、途中で停止 1", self.line(rows, "外した回"))
         self.assertEqual(report.left(rows, ["a", "b"], 3), [("a", 0), ("b", 0), ("a", 1), ("b", 1), ("b", 2)])
-        self.assertEqual(report.left(rows + self.attempt(0, 1, 120.0) + self.attempt(1, 1, 140.0), ["a"], 3), [])
+        self.assertEqual(report.left(rows + self.attempt(0, 1, 120.0) + self.attempt(1, 2, 140.0), ["a"], 3), [])
 
     def test_a_failure_of_the_app_itself_is_not_measured_again(self):
         self.assertEqual(report.left(self.rows("memory_mib", {"error": "the app exited"}) + [self.ended], ["a"], 1), [])

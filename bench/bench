@@ -26,6 +26,7 @@ from benchlib.probe import BENCH, Probe, build
 from benchlib.services import PORT
 from benchlib.session import Session, UserActive
 from benchlib.target import App, Target
+from benchlib.windows import always_covered, check_clear
 
 REPO = os.path.dirname(BENCH)
 USER_IS_BACK = 3  # exit status
@@ -89,7 +90,7 @@ def compare(options):
     together = max(1, int(560 // seconds))
     records = os.path.join(out, "records.jsonl")
     names = {path: Target(path, options.port, options.query).name for path in options.targets}
-    if any(r["settings"] != settings_of(options) for r in load(records) if r["metric"] == "run"):
+    if any(r["settings"] != settings_of(options) for r in load(records) if r["metric"] == "run" and r["target"] in names.values()):
         sys.exit(f"bench: {out} was measured with other settings")
     for _ in range(1 + options.retries):
         left = report.left(load(records), list(names.values()), options.rounds)
@@ -100,6 +101,7 @@ def compare(options):
             order = [path for path in options.targets[first:] + options.targets[:first] if (names[path], number) in left]
             for start in range(0, len(order), together):
                 batch = order[start:start + together]
+                wait_for_the_screen()
                 status = subprocess.run([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number),
                                          "--attempt", str(attempt), *passed]).returncode
                 # The next batch waits for the user to leave when it takes the lock, unless the lock is held already.
@@ -110,6 +112,21 @@ def compare(options):
     left = report.left(load(records), list(names.values()), options.rounds)
     if left:
         print(f"{len(left)} runs are still open. Repeat the command with --out {out} to measure them:", *(f"{name}#{number}" for name, number in left))
+
+
+def wait_for_the_screen():
+    """Without the lock, so that whoever left a dialog open can close it. Under the lock the run itself notes what is in the way."""
+    said = None
+    while not os.environ.get("MULTICHAT_LOCK"):
+        with Probe() as probe:
+            try:
+                Session(probe).check(probe)
+                return check_clear([w for w in probe.call("windows") if w["layer"] > 0], always_covered(probe.call("display")))
+            except Failed as error:
+                if str(error) != said:
+                    said = str(error)
+                    print(f"bench: waiting, {said}", flush=True)
+        time.sleep(10)
 
 
 def load(records):

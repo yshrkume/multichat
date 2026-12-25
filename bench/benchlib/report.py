@@ -28,6 +28,11 @@ def touched_runs(records):
     return {run_of(r) for r in records if r["metric"] == "load" and r.get("touched")}
 
 
+def blocked_runs(records):
+    """The runs in which something else hid the app, with its name."""
+    return {run_of(r): r["blocked"] for r in records if r["metric"] == "load" and r.get("blocked")}
+
+
 def cut_runs(records):
     """The runs that were killed before their last record."""
     return {run_of(r) for r in records} - {run_of(r) for r in records if r["metric"] == "load"}
@@ -35,7 +40,7 @@ def cut_runs(records):
 
 def usable(records):
     """Without the runs that say nothing about the app. Its own failures stay."""
-    dropped = set(noisy_runs(records)) | touched_runs(records) | cut_runs(records)
+    dropped = {*noisy_runs(records), *touched_runs(records), *blocked_runs(records), *cut_runs(records)}
     return [r for r in records if run_of(r) not in dropped]
 
 
@@ -86,13 +91,14 @@ def sampled_cells(records, metric):
 
 
 def dropped_cell(records):
-    noisy, touched, cut = noisy_runs(records), touched_runs(records), cut_runs(records)
+    noisy, touched, blocked, cut = noisy_runs(records), touched_runs(records), blocked_runs(records), cut_runs(records)
     worst = {}
     for process in (p for found in noisy.values() for p in found):
         worst[process["name"]] = max(worst.get(process["name"], 0), process["percent"])
     names = "、".join(f"{name} {percent:.0f}%" for name, percent in sorted(worst.items(), key=lambda item: -item[1]))
     parts = [f"負荷 {len(noisy)}（{names}）"] if noisy else []
     parts += [f"持ち主の入力 {len(touched)}"] if touched else []
+    parts += [f"画面が隠れた {len(blocked)}（{'、'.join(sorted(set().union(*blocked.values())))}）"] if blocked else []
     parts += [f"途中で停止 {len(cut)}"] if cut else []
     return "、".join(parts) or "0"
 
@@ -124,7 +130,7 @@ def conditions(records):
         lines.append(f"- {name}: 版 {', '.join(sorted({r['app_version'] for r in runs}))}、macOS {', '.join(sorted({r['macos'] for r in runs}))}、"
                      f"{len(runs)} 走、負荷平均 {min(loads):.1f}–{max(loads):.1f}")
         lines += [f"  - UA: `{agent}`" for agent in sorted(agents)]
-        errors = Counter((r["metric"], r["error"]) for r in rows if "error" in r)
+        errors = Counter((r["metric"], r["error"]) for r in usable(rows) if "error" in r)
         lines += [f"  - 失敗 {count} 件: {metric}: {error}" for (metric, error), count in errors.most_common()]
         killed = [path for r in rows if r["metric"] == "quit" for path in r["killed"]]
         lines += [f"  - 終了に応じず止めたプロセス: {len(killed)}"] if killed else []

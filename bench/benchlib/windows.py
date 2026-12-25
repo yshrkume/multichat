@@ -5,6 +5,14 @@ from .errors import Failed
 ALWAYS_THERE = {("Dock", 20), ("Notification Center", 21), ("Window Server", 24)}  # the last is the menu bar
 
 
+class Hidden(Failed):
+    """`window` is what hides the app. It may be the app's own."""
+
+    def __init__(self, message, window):
+        super().__init__(message)
+        self.window = window
+
+
 def overlap(a, b):
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
@@ -19,7 +27,7 @@ def check_clear(windows, rect):
     """Nothing in `windows` may lie over `rect`."""
     for window in windows:
         if (window["owner"], window["layer"]) not in ALWAYS_THERE and overlap(window["rect"], rect):
-            raise Failed(f"a window of {window['owner']} (layer {window['layer']}) covers the app")
+            raise Hidden(f"a window of {window['owner']} (layer {window['layer']}) covers the app", window)
 
 
 def main_window(windows, pids, placed=None):
@@ -38,4 +46,4 @@ def check_view(windows, pids, placed=None):
     check_clear(windows[:windows.index(window)], window["rect"])
     front = next(w for w in windows if w["layer"] == 0)
     if front["pid"] not in pids:
-        raise Failed(f"{front['owner']} is in front of the app")
+        raise Hidden(f"{front['owner']} is in front of the app", front)

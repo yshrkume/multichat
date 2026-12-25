@@ -8,6 +8,10 @@ class UserActive(Failed):
     """Someone touched the keyboard or mouse. The run stops so that the app gets out of their way."""
 
 
+class Unusable(Failed):
+    """The screen is locked or asleep, or a permission is missing."""
+
+
 class Session:
     """One of these serves every app of a run, so that input between two apps is noticed too."""
 
@@ -19,7 +23,7 @@ class Session:
         for name, bad in (("gui", False), ("accessibility", False), ("screen_recording", False), ("post_events", False),
                           ("locked", True), ("display_asleep", True)):
             if state[name] is bad:
-                raise Failed(f"session is not usable: {name}={state[name]}")
+                raise Unusable(f"session is not usable: {name}={state[name]}")
         if time.monotonic() - state["user_idle_s"] > self.last_input + 0.1:
             raise UserActive("someone used the keyboard or mouse")
 
