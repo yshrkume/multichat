@@ -29,6 +29,8 @@ open -n ~/multichat-lab/b/build/multichat-proto-b-darwin-arm64/multichat-proto-b
 
 `active` の設定はプロセス全体に効くスイッチなので、サービスごとには切り替えられない。
 
+`memory` は、隠れたサービスのメモリを減らす（`app/memory.js`）。`{"trim": 10, "layout": true}` で、隠れて 10 秒後にレイアウトとキャッシュを捨てる。結果と不利な点は [evidence/proto-b/memory.md](../../evidence/proto-b/memory.md)。
+
 `private` はログを絞り、`status` は版と実際に送った UA を書き出し、`size` は窓の大きさを変える。`probe`、`switches`、`webPreferences`、`timeout`、`keep`、`hidden` は探針だけが使う項目で、計測では渡さない。
 
 ## Gmail のログインを試す
@@ -66,9 +68,25 @@ install -m 700 experiments/b-electron/real-open ~/multichat-lab/b/real/open
 - `--status` の「裏」は、別のサービスを見ているあいだに届いた分。題名と、ページが出すバッジの数を分けて出す。「読めていない」と出たら、題名の形が想定と違う。
 - 2つの入口は同時に開けない。`gmail/open` の窓が開いていると、`real/open` は閉じ方を示して止まる。
 - Slack のワークスペース名は `~/multichat-lab/services.json` の `slackTeam` から読む。
+- `status.json` の `pages` は、サービスごとの描画プロセスの PID。`--memory` がメモリをサービスに割り当てるために使う。埋め込まれた別のサイトの枠とネットワークのプロセスは「ほか」に入る。
 - サービスごとの決まりは `app/services.js` にまとめた。
   - 本体の場所（`origin` と `path`）。通知、マイク、カメラ、画面共有は、この `origin` にだけ許す。通知の橋渡しは、この `path` の画面にだけ入れる。
   - 題名から未読を読む形。ページが `navigator.setAppBadge` で出す数も受け取る。
+
+### メモリを減らす設定と比べる
+
+同じ .app、同じデータ、同じキーチェーン項目のまま、設定だけを変えて開く。ログインは切れない（テストページで確かめた）。
+
+```sh
+~/multichat-lab/b/real/open            # 何もしない常駐
+~/multichat-lab/b/real/open --light    # layout+raster。先にもう一方を --quit で閉じる
+~/multichat-lab/b/real/open --memory   # いまの合計とサービスごとの MiB。memory.tsv にも1行足す
+```
+
+1. 開いたら Cmd+1 から Cmd+5 まで順に見て、Cmd+1 に戻り、2分待つ。
+2. `open --memory` を1分おきに3回動かす。
+3. `open --quit` で閉じ、もう一方の設定で同じことをする。2つを交互に2周する。
+4. `--light` で使いながら、`open --status` の未読と通知の件数を、実際の件数に照らす。
 
 ## 確かめる
 
@@ -91,4 +109,20 @@ scripts/machine-lock measure -- experiments/b-electron/probes/run crash         
 scripts/machine-lock build -- env APP_NAME=multichat-b-upgrade ELECTRON_VERSION=46.0.0-beta.8 COOKIE_ENCRYPTION=1 \
   ZIP_DIR=$HOME/multichat-lab/b/dist-46.0.0-beta.8 OUT=$HOME/multichat-lab/b/upgrade/on-46.0.0-beta.8 node experiments/b-electron/build.mjs
 scripts/machine-lock measure -- experiments/b-electron/probes/upgrade
+```
+
+### メモリを測る
+
+`memory/` に道具がある。案は `memory/variants.json` に名前を付けて並べる。`measure` は `bench/` の道具で、案を常駐の B と交互に測る。`.app` の場所は `memory/target.json`。
+
+```sh
+scripts/machine-lock build -- env OUT=$HOME/multichat-lab/b/mem/2/app node experiments/b-electron/build.mjs
+experiments/b-electron/memory/measure resident layout+raster --out <記録の場所>         # 切替と通知も測る。--quick はメモリだけ、--soak は5分以上隠す
+experiments/b-electron/memory/measure --table <記録の場所>                              # 前の結果を表にする
+```
+
+`weigh` は1回の起動で中を見る。`breakdown`（内訳）、`show`（戻った直後の1コマ）、`scroll`（コマの数と CPU）、`gpu` がある。`vmmap` を使うので、`ENTITLEMENTS=$PWD/experiments/b-electron/memory/diagnose.plist` と `OUT=$HOME/multichat-lab/b/mem/2/diagnose` を付けて作った .app で動かす。配る .app には付けない。
+
+```sh
+scripts/machine-lock measure -- experiments/b-electron/memory/weigh <記録の名前> breakdown
 ```

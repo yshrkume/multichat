@@ -22,6 +22,8 @@ const log = (event, fields = {}, t = Date.now()) => {
   fs.writeSync(logFd, JSON.stringify({ t, event, ...fields }) + '\n')
 }
 const launchedAt = Date.now()
+// config.status に書き出す。pages はサービスごとの描画プロセスで、メモリをサービスに割り当てるために使う。
+const status = { pid: process.pid, electron: process.versions.electron, chromium: process.versions.chrome, userAgent: {}, pages: {} }
 for (const type of ['uncaughtException', 'unhandledRejection']) process.on(type, (error) => log('error', { error: String(error?.stack ?? error) }))
 
 app.setPath('userData', config.dataDir)
@@ -31,7 +33,8 @@ app.setAppLogsPath(path.join(config.dataDir, 'logs'))
 // 隠したページが visible のままになり、描画も 60fps で続く（evidence/proto-b）。
 if (policy === 'active') {
   app.commandLine.appendSwitch('disable-background-timer-throttling')
-  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+  // memory.background は、隠れた描画プロセスの優先度を Chromium に下げさせる。1〜4 分後に一度だけ、自分でメモリを返す（memory_purge_manager.cc）。
+  if (!config.memory?.background) app.commandLine.appendSwitch('disable-renderer-backgrounding')
 }
 // probe 用の追加項目。計測では使わない。
 for (const [name, value] of Object.entries(config.switches ?? {})) app.commandLine.appendSwitch(name, value)
@@ -45,10 +48,8 @@ if (app.requestSingleInstanceLock()) {
   app.exit(3)
 }
 
-function writeStatus(sent) {
-  if (!config.status) return
-  const { electron, chrome } = process.versions
-  fs.writeFileSync(config.status, JSON.stringify({ pid: process.pid, electron, chromium: chrome, ...sent }, null, 2) + '\n', { mode: 0o600 })
+function writeStatus() {
+  if (config.status) fs.writeFileSync(config.status, JSON.stringify(status, null, 2) + '\n', { mode: 0o600 })
 }
 
 let win
@@ -56,7 +57,8 @@ let current
 const services = config.services.map((s) => ({ ...rules(s), view: null, unread: {}, notified: 0, gone: false, tries: 0 }))
 // preload が、橋渡しを入れてよい画面かを自分で判断するための表。
 process.env.MULTICHAT_HOMES = JSON.stringify(Object.fromEntries(services.map((s) => [s.origin, s.path])))
-const ctx = { electron: require('electron'), config, log, services, select, open, discard, openExternal: (url) => shell.openExternal(url) }
+const ctx = { electron: require('electron'), config, log, services, select, open, discard, openExternal: (url) => shell.openExternal(url), current: () => current, unreadOf: (svc) => unreadOf(svc), notify: notifyUnread }
+const memory = require('./memory')(ctx, config.memory)
 
 // 探針（probes/）は config の probe で渡す。ふだんは動かない。
 const run = config.probe && require(config.probe)
@@ -81,6 +83,7 @@ function setUnread(svc, from, next) {
   if (next.count === before.count && next.mark === before.mark) return
   svc.unread[from] = next
   log(from === 'title' ? 'unread' : 'badge', { service: svc.id, ...next, hidden: svc !== current })
+  memory.touched(svc)
   app.setBadgeCount(services.reduce((sum, s) => sum + unreadOf(s), 0))
   showTitle()
 }
@@ -162,6 +165,10 @@ function open(svc) {
   })
   wc.on('did-finish-load', () => {
     log('loaded', { service: svc.id })
+    status.pages[svc.id] = wc.getOSProcessId()
+    writeStatus()
+    if (svc !== current && !svc.settled) memory.hidden(svc)
+    svc.settled = true
     svc.tries = 0
     if (svc.gone) { svc.gone = false; log('recovered', { service: svc.id }) }
   })
@@ -199,6 +206,7 @@ const contentSize = () => { const [width, height] = win.getContentSize(); return
 function select(svc) {
   const previous = current
   current = svc
+  memory.shown(svc)
   open(svc)
   win.contentView.addChildView(svc.view) // 一番上に出してから前の View を隠す
   svc.view.setVisible(true)
@@ -206,7 +214,10 @@ function select(svc) {
   showTitle()
   if (previous && previous !== svc) {
     if (policy === 'suspended') discard(previous)
-    else previous.view?.setVisible(false)
+    else {
+      previous.view?.setVisible(false)
+      memory.hidden(previous)
+    }
   }
 }
 
@@ -236,6 +247,15 @@ function onNotification(svc, type, data) {
     live.set(id, n)
     n.show()
   }
+}
+
+// 破棄したサービスを裏で起こしたときは、ページの通知の代わりに未読の数を出す。
+function notifyUnread(svc, count) {
+  const n = new Notification({ id: `${svc.id}#unread`, groupId: svc.id, title: svc.name, body: `未読 ${count}` })
+  n.on('show', () => shown(svc, 'unread', 'wake'))
+  n.on('click', () => focus(svc))
+  live.set(`${svc.id}#unread`, n)
+  n.show()
 }
 
 function focus(svc) {
@@ -289,6 +309,7 @@ app.whenReady().then(async () => {
       worker.ipc.on('notification', (_e, type, data) => { if (fromService(svc, worker.scope, 'notification')) onNotification(svc, type, data) })
     })
   }
+  ipcMain.on('trimmed', (event, ms) => log('trimmed', { service: services.find((s) => s.session === event.sender.session)?.id, ms: Math.round(ms) }))
   ipcMain.on('notification', (event, type, data) => {
     const svc = services.find((s) => s.session === event.sender.session)
     if (svc && fromService(svc, event.senderFrame?.origin, 'notification')) onNotification(svc, type, data)
@@ -296,12 +317,11 @@ app.whenReady().then(async () => {
 
   // サービスごとに、最初の要求で本当に送られた UA を残す。1回読んだら外す。
   if (config.status) {
-    const userAgent = {}
     for (const { id, url, session: { webRequest } } of services) {
       webRequest.onSendHeaders({ urls: [new URL('/*', url).href] }, ({ requestHeaders: h }) => {
         webRequest.onSendHeaders(null)
-        userAgent[id] = h['User-Agent']
-        writeStatus({ userAgent })
+        status.userAgent[id] = h['User-Agent']
+        writeStatus()
       })
     }
   }
@@ -313,6 +333,7 @@ app.whenReady().then(async () => {
     const timer = setTimeout(rest, 5000)
     services[0].view.webContents.once('did-stop-loading', () => { clearTimeout(timer); rest() })
   }
+  memory.start()
   if (run?.main) {
     try { log('probe-done', { result: await run.main(ctx) }) } catch (error) { log('probe-failed', { error: String(error.stack) }) }
     if (!config.keep) app.quit()

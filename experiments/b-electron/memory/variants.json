@@ -1,0 +1,19 @@
+{
+  "resident": {"note": "何もしない常駐の B"},
+  "trim": {"memory": {"trim": 10}},
+  "trim-gpu": {"memory": {"trim": 10, "gpu": true}},
+  "background": {"memory": {"background": true}},
+  "detach": {"memory": {"detach": true}},
+  "layout": {"note": "レイアウトを捨て、見せるときに作り直させる", "memory": {"trim": 10, "layout": true}},
+  "v8-size": {"note": "--max-semi-space-size=1 も含む（flag-definitions.h）", "switches": {"js-flags": "--optimize-for-size"}},
+  "v8-jitless": {"note": "WebAssembly が使えなくなる", "switches": {"js-flags": "--jitless"}},
+  "gpu-off": {"switches": {"disable-gpu": ""}},
+  "graphite-off": {"note": "gpu-off と同じ状態になる（getGPUFeatureStatus で確かめた）", "switches": {"disable-features": "SkiaGraphite"}},
+  "raster-cpu": {"note": "ページの描画だけを CPU で行う。合成、WebGL、動画は GPU のまま", "switches": {"disable-gpu-rasterization": ""}},
+  "layout+raster": {"memory": {"trim": 10, "layout": true}, "switches": {"disable-gpu-rasterization": ""}},
+  "raster-small": {"note": "先読みの範囲を 4000px から 1000px にし、描画のスレッドを1つにする", "switches": {"num-raster-threads": "1", "enable-features": "SmallerInterestArea:size_in_pixels/1000"}},
+  "freeze": {"memory": {"trim": 8, "freeze": {"after": 10, "every": 30, "awake": 3}}},
+  "keep1-wake": {"memory": {"keep": ["s1"], "wake": {"every": 60, "awake": 2}}},
+  "keep2-wake": {"memory": {"keep": ["s1", "s2"], "wake": {"every": 60, "awake": 2}}},
+  "keep3-wake": {"memory": {"keep": ["s1", "s2", "s3"], "wake": {"every": 60, "awake": 2}}}
+}

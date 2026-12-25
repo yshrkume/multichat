@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""メモリを減らす案を、常駐の B と交互に測る。bench の道具をそのまま使う。
+
+  memory/measure VARIANT... [--rounds 3] [--quick]     案ごとに1回ずつを、回数ぶん繰り返す
+  memory/measure --table DIR                           前に測った結果を表にする
+
+VARIANT は variants.json の名前。最初に resident（何もしない B）を置く。
+--quick はメモリだけを測る。見込みのない案を落とすときに使う。
+"""
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path.insert(0, os.path.join(REPO, "bench"))
+from benchlib import report  # noqa: E402
+from benchlib.errors import Failed  # noqa: E402
+from benchlib.measure import MIB, Recorder, Run, describe, system_notifications  # noqa: E402
+from benchlib.mock import Mock  # noqa: E402
+from benchlib.probe import Probe, build  # noqa: E402
+from benchlib.session import Session, UserActive  # noqa: E402
+from benchlib.load import LIMIT, peaks  # noqa: E402
+from benchlib.stats import percentile, spread  # noqa: E402
+from benchlib.target import Target  # noqa: E402
+
+LAB = os.path.expanduser("~/multichat-lab/b/mem")
+USER_IS_BACK = 3
+PASSED = ("switches", "settle", "idle", "cold", "dwell", "burst", "gap", "patience", "port")
+SECONDS = {"quick": 100, "full": 270, "soak": 540}
+
+
+class Trial(Run):
+    """bench の1回に、時間を置いた切替と、まとめて送る通知と、メモリの推移を足す。"""
+
+    def laps(self):
+        self.watch_window()
+        for index in [*range(1, len(self.target.services)), 0] * 2:
+            self.switch(index, timeout=30)
+
+    def footprints(self):
+        return {str(p["pid"]): [os.path.basename(p["path"]), round(p["footprint"] / MIB, 1)] for p in self.app.members() if p["footprint"]}
+
+    def series(self, seconds, step=5):
+        """待っている間の合計。平均と最大も残す。"""
+        start = time.monotonic()
+        rows = []
+        while (elapsed := time.monotonic() - start) < seconds:
+            self.check_session()
+            found = self.footprints()
+            rows.append([round(elapsed, 1), round(sum(mib for _, mib in found.values()), 1)])
+            time.sleep(step)
+        values = [mib for _, mib in rows]
+        self.recorder.write("series_mib", value=round(sum(values) / len(values), 1), max=max(values), rows=rows)
+
+    def detail(self, out):
+        """分類つきの footprint。生のまま残す。"""
+        pids = [part for pid in self.footprints() for part in ("-p", pid)]
+        with open(out, "w") as file:
+            subprocess.run(["/usr/bin/footprint", "-f", "bytes", *pids], stdout=file, stderr=subprocess.DEVNULL, check=False)
+
+    def cold_switches(self, laps, dwell):
+        """同じ順に回り、どのサービスも (サービス数 x dwell) 秒ほど隠れてから戻る。"""
+        good, failures = [], 0
+        self.watch_window()
+        for index in [*range(1, len(self.target.services)), 0] * laps:
+            self.pause(dwell)
+            try:
+                sample = self.switch(index, timeout=30)
+                good.append(sample["value"])
+                self.recorder.quietly("cold_switch_sample", to=self.target.services[index], **sample)
+            except UserActive:
+                raise
+            except Failed as error:
+                failures += 1
+                self.recorder.write("cold_switch_sample", to=self.target.services[index], error=str(error))
+        self.recorder.write("cold_switch_ms", p50=percentile(good, 50, failures), p95=percentile(good, 95, failures), max=max(good, default=None),
+                            n=len(good) + failures, failures=failures)
+        self.probe.call("unwatch")
+
+    def burst(self, count, gap, patience):
+        """5サービスに count 通ずつ送り、macOS が受け取った数を数える。遅れはアプリのログの時刻で測る。"""
+        sent = []
+        before = {name: row["unread"] for name, row in self.mock.state().items()}
+        for number in range(1, count + 1):
+            self.check_session()
+            sent += [{**m, "unread": before[m["service"]] + number} for m in self.mock.request("/api/send?service=all")["sent"]]
+            time.sleep(gap)
+        wanted = {(m["service"], str(m["id"])): m["t"] for m in sent}
+        deadline = time.monotonic() + patience
+        while True:
+            self.check_session()
+            shown = {}
+            for event in self.events("notification"):
+                shown.setdefault((event["service"], event["tag"]), event["t"])
+            if set(wanted) <= set(shown) or time.monotonic() > deadline:
+                break
+            time.sleep(1)
+        time.sleep(2)
+        delays = sorted(shown[key] - t for key, t in wanted.items() if key in shown)
+        missing = [key for key in wanted if key not in shown]
+        log = system_notifications(self.target.bundle_id, self.mock.port, sent[0]["t"])
+        final = {}
+        for event in self.events("unread"):
+            final[event["service"]] = event["count"]
+        # 未読の数は1通ごとの通知と別に数える。破棄したサービスを起こす案では、まとめて1つの通知になる。
+        counted, uncounted = [], 0
+        for message in sent:
+            at = next((e["t"] for e in self.events("unread") if e["service"] == message["service"] and e["t"] >= message["t"] - 1 and e["count"] >= message["unread"]), None)
+            if at is None:
+                uncounted += 1
+            else:
+                counted.append(at - message["t"])
+        self.recorder.write("burst", value=len(missing), sent=len(wanted), uncounted=uncounted,
+                            unread_p50=percentile(counted, 50, uncounted), unread_max=max(counted, default=None), missing=[f"{s}#{i}" for s, i in missing],
+                            accepted=len(log["accepted"]), delivered=len(log["delivered"]), p50=percentile(delays, 50, len(missing)),
+                            p95=percentile(delays, 95, len(missing)), max=max(delays, default=None), unread=final,
+                            summaries=[[e["service"], e["t"]] for e in self.events("notification") if e["tag"] == "unread"],
+                            unread_wanted={name: row["unread"] for name, row in self.mock.state().items()})
+        time.sleep(20)
+        self.recorder.write("after_burst_mib", value=round(sum(mib for _, mib in self.footprints().values()), 1))
+        self.mock.request("/api/reset?service=all")
+
+
+def variants():
+    with open(os.path.join(HERE, "variants.json")) as file:
+        return json.load(file)
+
+
+def target_for(name, port):
+    config = {key: value for key, value in variants()[name].items() if key != "note"}
+    return Target(os.path.join(HERE, "target.json"), port, overrides={
+        "name": name, "dataDir": os.path.join(LAB, "data", name), "config": config})
+
+
+def one(options, session):
+    name = options.variants[0]
+    target = target_for(name, options.port)
+    recorder = Recorder(os.path.join(options.out, "records.jsonl"), target=name, round=options.round, attempt=options.attempt)
+    describe(target, recorder, {key: getattr(options, key) for key in PASSED} | {"quick": options.quick, "soak": options.soak})
+    label = f"{name}-{options.round}-{options.attempt}"
+    with Probe() as probe, Mock(options.port, os.path.join(options.out, f"serve-{label}.jsonl")) as mock:
+        run = Trial(probe, target, recorder, mock, session)
+        full = not options.quick and not options.soak
+        steps = [("startup", lambda: recorder.write("startup_ms", value=round(run.launch(), 1))),
+                 ("loaded", run.wait_loaded if "keep" not in (target.config.get("memory") or {}) else lambda: time.sleep(5)),
+                 ("laps", (lambda: run.switches(options.switches)) if full else run.laps),
+                 ("series", lambda: (run.press(0), run.series(options.settle))),
+                 ("idle_cpu_percent", lambda: run.idle_cpu(options.idle) if full else None),
+                 ("memory_mib", run.memory),
+                 ("detail", lambda: run.detail(os.path.join(options.out, f"footprint-{label}.txt"))),
+                 *([] if options.soak else [("cold_switch_ms", lambda: run.cold_switches(options.cold, options.dwell) if full else None)]),
+                 ("burst", lambda: run.burst(options.burst, options.gap, options.patience) if not options.quick else None),
+                 *([("cold_switch_ms", lambda: run.cold_switches(1, 1))] if options.soak else [])]
+        touched = finished = False
+        try:
+            run.check_session()
+            for step, action in steps:
+                try:
+                    if step not in ("startup", "loaded"):
+                        run.bring_to_front()
+                    action()
+                except UserActive:
+                    raise
+                except Failed as error:
+                    recorder.write(step, error=str(error))
+                    if step in ("startup", "loaded"):
+                        break
+            finished = True
+        except UserActive as error:
+            touched = finished = True
+            recorder.write("aborted", error=str(error))
+            return USER_IS_BACK
+        finally:
+            finished = finished and probe.process.poll() is None
+            run.load.sample(now=True)
+            with Probe() as run.app.probe:
+                recorder.write("quit", killed=run.app.quit())
+            busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
+            recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], touched=touched, finished=finished,
+                           blocked=sorted(run.blocked), load=os.getloadavg())
+    return 0
+
+
+def child(options):
+    """1回の measure の中で、渡された案を順に測る。"""
+    build()
+    with Probe() as probe:
+        session = Session(probe)
+    status = 0
+    for name in options.variants:
+        status = one(argparse.Namespace(**{**vars(options), "variants": [name]}), session) or status
+        if status:
+            return status
+    return status
+
+
+def compare(options):
+    out = options.out or os.path.join(LAB, "runs", time.strftime("%m%d-%H%M%S"))
+    os.makedirs(out, exist_ok=True)
+    records = os.path.join(out, "records.jsonl")
+    seconds = SECONDS["quick" if options.quick else "soak" if options.soak else "full"] + options.extra
+    together = max(1, 570 // seconds)
+    passed = [f"--{key}={getattr(options, key)}" for key in PASSED]
+    passed += ["--quick"] if options.quick else ["--soak"] if options.soak else []
+    names = options.variants
+    for _ in range(1 + options.retries):
+        known = report.load(records) if os.path.exists(records) else []
+        attempt = 1 + max((r["attempt"] for r in known), default=-1)
+        still_open = report.left(known, names, options.rounds)
+        # 順番を回して、いつも同じ案が最初や同じ案の次に来ないようにする
+        left = [(number, name) for number in range(options.rounds) for name in names[number % len(names):] + names[:number % len(names)]
+                if (name, number) in still_open]
+        for start in range(0, len(left), together):
+            batch = left[start:start + together]
+            for number in sorted({n for n, _ in batch}):
+                command = [os.path.join(REPO, "scripts", "machine-lock"), "measure", "--", sys.executable, __file__, "--child",
+                           *(name for n, name in batch if n == number), "--out", out, "--round", str(number), "--attempt", str(attempt), *passed]
+                status = subprocess.run(command).returncode
+                if status and status != USER_IS_BACK:
+                    print(f"measure exited {status}", file=sys.stderr)
+    print(out)
+    print(table(records))
+
+
+def cell(rows, key="value"):
+    values = [r[key] for r in rows if r.get(key) is not None]
+    if not values:
+        return "—"
+    s = spread(values)
+    return f"{s['median']:.0f}（{s['min']:.0f}–{s['max']:.0f}、{s['n']}）"
+
+
+def table(path):
+    records = report.load(path)
+    rows = report.usable(records)
+    names = list(dict.fromkeys(r["target"] for r in records))
+    lines = ["| 案 | メモリ MiB | 差 | 描画 | GPU | 待機 CPU % | 切替 p50 / p95 | 時間を置いた切替 p50 / p95 / 最大 | 1通ごとの通知の漏れ | 遅れ p50 / 最大 ms | 未読の数の漏れ | 遅れ p50 / 最大 ms |", "|---" * 12 + "|"]
+    base = None
+    for name in names:
+        mine = [r for r in rows if r["target"] == name]
+        of = lambda metric: [r for r in mine if r["metric"] == metric and "error" not in r]  # noqa: E731
+        memory = of("memory_mib")
+        for r in memory:
+            r["renderers"] = sum(p["mib"] for p in r["processes"] if "Renderer" in p["name"])
+            # GPU とネットワークは同じ名前の Helper で動く。大きいほうが GPU
+            r["gpu"] = max(p["mib"] for p in r["processes"] if p["name"].endswith("Helper"))
+        median = spread([r["value"] for r in memory])["median"] if memory else None
+        base = base if base is not None else median
+        cpu = [r["value"] for r in of("idle_cpu_percent")]
+        pooled = {}
+        for metric in ("switch", "cold_switch"):
+            samples = [r for r in mine if r["metric"] == f"{metric}_sample"]
+            good = [r["value"] for r in samples if "error" not in r]
+            failures = len(samples) - len(good)
+            shown = [percentile(good, 50, failures), percentile(good, 95, failures), max(good, default=None)]
+            pooled[metric] = " / ".join("—" if v is None else f"{v:.0f}" for v in shown[: 2 if metric == "switch" else 3]) + f"（{len(samples)}）" if samples else "—"
+        burst = of("burst")
+        lines.append(f"| {name} | {cell(memory)} | {median - base:+.0f} | {cell(memory, 'renderers')} | {cell(memory, 'gpu')} | "
+                     f"{f'{spread(cpu)["median"]:.1f}' if cpu else '—'} | {pooled['switch']} | {pooled['cold_switch']} | "
+                     f"{f'{sum(r["value"] for r in burst)}/{sum(r["sent"] for r in burst)}' if burst else '—'} | {cell(burst, 'p50')} / {cell(burst, 'max')} | "
+                     f"{f'{sum(r["uncounted"] for r in burst)}/{sum(r["sent"] for r in burst)}' if burst else '—'} | {cell(burst, 'unread_p50')} / {cell(burst, 'unread_max')} |"
+                     if memory else f"| {name} | 値なし |" + " — |" * 10)
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("variants", nargs="*")
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--retries", type=int, default=1)
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--soak", action="store_true", help="5分以上隠した状態で、メモリ、通知、切替を測る")
+    parser.add_argument("--extra", type=int, default=0, help="1回の見込み時間に足す秒")
+    parser.add_argument("--switches", type=int, default=50)
+    parser.add_argument("--settle", type=int, default=40)
+    parser.add_argument("--idle", type=int, default=40)
+    parser.add_argument("--cold", type=int, default=2, help="時間を置いた切替の周回")
+    parser.add_argument("--dwell", type=int, default=4)
+    parser.add_argument("--burst", type=int, default=4, help="1サービスあたりの通知の数")
+    parser.add_argument("--gap", type=float, default=1)
+    parser.add_argument("--patience", type=int, default=10, help="最後の通知を待つ秒")
+    parser.add_argument("--port", type=int, default=47550)
+    parser.add_argument("--out")
+    parser.add_argument("--table", metavar="DIR")
+    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--round", type=int, default=0, help=argparse.SUPPRESS)
+    parser.add_argument("--attempt", type=int, default=0, help=argparse.SUPPRESS)
+    options = parser.parse_args()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # 止められても、開いたアプリとサーバーは終わらせる
+    if options.table:
+        print(table(os.path.join(options.table, "records.jsonl")))
+    elif options.child:
+        sys.exit(child(options))
+    else:
+        compare(options)
+
+
+if __name__ == "__main__":
+    main()
