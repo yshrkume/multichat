@@ -13,7 +13,10 @@ export const CDP = 47139;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const sh = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8" });
 fs.mkdirSync(RAW, { recursive: true });
-process.on("SIGTERM", () => process.exit(1));  // so the exit handlers below stop the app and the service
+// The exit handlers below stop the app and the service, and Node skips them when a signal ends it.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1));
+const answers = (port) => fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false);
+const mustBeFree = async (port) => { if (await answers(port)) throw new Error(`port ${port} is taken by an earlier run`); };
 
 const UI = `${LAB}/c/build/ui`;
 if (!fs.existsSync(UI) || fs.statSync(UI).mtimeMs < fs.statSync(`${HERE}/ui.swift`).mtimeMs)
@@ -33,6 +36,7 @@ export async function serve(name, ...args) {
   const log = `${LAB}/c/run/${name}/serve.jsonl`;
   fs.mkdirSync(path.dirname(log), { recursive: true });
   fs.rmSync(log, { force: true });
+  await mustBeFree(PORT);
   const child = spawn(`${LAB}/c/benchsrc/bench/serve`, ["--port", PORT, "--log", log, ...args], { stdio: "inherit" });
   process.on("exit", () => child.kill());
   await until("test service", () => fetch(`http://127.0.0.1:${PORT}/api/state`).then((r) => r.ok, () => false));
@@ -48,6 +52,7 @@ export const services = (query = "") =>
 
 export async function launch(name, config, { keep = false, direct = false, path: app = APP } = {}) {
   const dir = `${LAB}/c/run/${name}`;
+  await mustBeFree(CDP);
   if (!keep) fs.rmSync(`${dir}/data`, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const log = `${dir}/events.jsonl`;

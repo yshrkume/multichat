@@ -27,9 +27,9 @@ scripts/machine-lock build -- experiments/c-cef/build-app
 | `switches` | Chromium の起動スイッチ。`["名前=値"]` |
 | `debugPort` | CDP のポート |
 | `keychain` | 本物のキーチェーンに作る項目の名前。既定は mock |
-| `realAccount` | `true` で本物のアカウント用。デバッグの口とスイッチを禁じ、マイクなどの許可を断り、URL や題名を記録しない |
+| `realAccount` | `true` で本物のアカウント用。デバッグの口とスイッチを禁じ、そのサービスの通知だけを許可し、URL や題名を記録しない |
 | `title` | 窓の題名 |
-| `openExternal` | `true` で外部リンクを既定のブラウザで開く。既定は記録だけ |
+| `openExternal` | `true` で外部リンクを既定のブラウザで開く。http、https、mailto だけ。既定は記録だけ |
 
 ## 確かめる
 
@@ -38,6 +38,10 @@ scripts/machine-lock build -- experiments/c-cef/build-app
 ```sh
 scripts/machine-lock measure -- node experiments/c-cef/verify/4-crash.mjs
 ```
+
+マイク、カメラ、画面共有を本物で確かめると、macOS の許可画面が残る。終わったら `~/multichat-lab/c/build/ui dialogs` で何も出ないことを確かめる。
+
+サイトからの許可の求めは、この Mac の模擬サービス（`localhost`）にだけ応じる。
 
 ## 構成
 

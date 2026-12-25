@@ -72,8 +72,8 @@ class Client : public CefClient,
                public CefPermissionHandler,
                public CefDownloadHandler {
  public:
-  Client(MCEventHandler handler, std::string host, NSString *downloads, bool refuse)
-      : handler_([handler copy]), host_(std::move(host)), downloads_(downloads), refuse_(refuse) {}
+  Client(MCEventHandler handler, std::string host, NSString *downloads)
+      : handler_([handler copy]), host_(std::move(host)), downloads_(downloads) {}
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -90,7 +90,10 @@ class Client : public CefClient,
                      CefBrowserSettings &, CefRefPtr<CefDictionaryValue> &, bool *) override {
     // window.open with a size is a login or call popup and keeps its opener. Other
     // new windows that leave the service's site are links for the default browser.
-    bool own = disposition == CEF_WOD_NEW_POPUP || SiteOf(HostOf(url)) == SiteOf(host_) || url.ToString() == "about:blank";
+    std::string text = url.ToString();
+    bool web = text.starts_with("https://") || text.starts_with("http://");
+    bool own = text.empty() || text == "about:blank" ||
+               (web && (disposition == CEF_WOD_NEW_POPUP || SiteOf(HostOf(url)) == SiteOf(host_)));
     if (own && info.bounds.width == 0) info.bounds = CefRect(200, 120, 900, 700);
     Emit(own ? @"popup" : @"external",
          @{@"url" : ToNS(url), @"disposition" : @(disposition), @"gesture" : @(gesture)});
@@ -142,14 +145,14 @@ class Client : public CefClient,
   bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString &origin, uint32_t want,
                               CefRefPtr<CefPermissionPromptCallback> cb) override {
     Emit(@"permission", @{@"origin" : ToNS(origin), @"want" : @(want)});
-    cb->Continue(refuse_ ? CEF_PERMISSION_RESULT_DENY : CEF_PERMISSION_RESULT_ACCEPT);
+    cb->Continue(IsMock(origin) ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY);
     return true;
   }
   bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame>, const CefString &origin,
                                       uint32_t want, CefRefPtr<CefMediaAccessCallback> cb) override {
     Emit(@"media-access", @{@"origin" : ToNS(origin), @"want" : @(want)});
     if (b->GetHost()->GetRuntimeStyle() == CEF_RUNTIME_STYLE_CHROME) return false;  // Chrome asks by itself.
-    refuse_ ? cb->Cancel() : cb->Continue(want);
+    IsMock(origin) ? cb->Continue(want) : cb->Cancel();
     return true;
   }
 
@@ -177,6 +180,11 @@ class Client : public CefClient,
     return RV_CONTINUE;
   }
 
+  // Nobody is there to ask in a prototype, so only the mock services on this Mac get what they want.
+  static bool IsMock(const CefString &origin) {
+    std::string host = HostOf(origin);
+    return host == "127.0.0.1" || host == "localhost" || host.ends_with(".localhost");
+  }
   // The last two labels: enough for google.com, slack.com and the like, wrong for co.jp.
   static std::string SiteOf(const std::string &host) {
     size_t dot = host.rfind('.');
@@ -195,7 +203,6 @@ class Client : public CefClient,
   MCEventHandler handler_;
   std::string host_;
   NSString *downloads_;
-  bool refuse_;
   std::atomic<bool> agent_seen_ = false;
   CefRefPtr<CefBrowser> main_;
   IMPLEMENT_REFCOUNTING(Client);
@@ -271,13 +278,15 @@ class Client : public CefClient,
 // been selected would stay silent. Allow the service's own origin up front.
 class ContextHandler : public CefRequestContextHandler {
  public:
-  explicit ContextHandler(std::string url) : url_(std::move(url)) {}
+  ContextHandler(std::string url, bool allow) : url_(std::move(url)), allow_(allow) {}
   void OnRequestContextInitialized(CefRefPtr<CefRequestContext> context) override {
+    if (!allow_ && !Client::IsMock(url_)) return;
     context->SetContentSetting(url_, url_, CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS, CEF_CONTENT_SETTING_VALUE_ALLOW);
   }
 
  private:
   std::string url_;
+  bool allow_;
   IMPLEMENT_REFCOUNTING(ContextHandler);
 };
 
@@ -338,7 +347,7 @@ static CefScopedLibraryLoader *gLoader;
                        url:(NSString *)url
                  cachePath:(NSString *)cachePath
                chromeStyle:(BOOL)chromeStyle
-         refusePermissions:(BOOL)refuse
+        allowNotifications:(BOOL)allowNotifications
                    handler:(MCEventHandler)handler {
   if ((self = [super init])) {
     _identifier = [identifier copy];
@@ -347,9 +356,9 @@ static CefScopedLibraryLoader *gLoader;
     CefRequestContextSettings settings;
     settings.persist_session_cookies = true;
     CefString(&settings.cache_path) = cachePath.UTF8String;
-    _context = CefRequestContext::CreateContext(settings, new ContextHandler(url.UTF8String));
+    _context = CefRequestContext::CreateContext(settings, new ContextHandler(url.UTF8String, allowNotifications));
     _client = new Client(handler, Client::HostOf(url.UTF8String),
-                         [cachePath stringByAppendingPathComponent:@"Downloads"], refuse);
+                         [cachePath stringByAppendingPathComponent:@"Downloads"]);
   }
   return self;
 }

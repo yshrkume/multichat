@@ -25,6 +25,7 @@ try {
     t.addEventListener("keydown", (e) => { log.push(["key", e.key, e.keyCode, e.isComposing]); if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); __sent.push(t.value); t.value = ""; } });
     t.focus(); })()`);
   await sleep(300);
+  process.on("exit", () => { ui("source", source); console.log("input source restored:", ui("source")); });
   console.log("switch source", ui("source", "com.google.inputmethod.Japanese.base").replace("\n", " -> ")); await sleep(700);
   const type = async (...keys) => { for (const k of keys) { app.key(KEY[k]); await sleep(130); } };
   await type("n", "i", "h", "o", "n", "g", "o"); await sleep(400);
@@ -48,4 +49,4 @@ try {
   console.log(ui("choose", app.pid, name)); await sleep(1200);
   console.log("file chosen", JSON.stringify(await p.eval("window.__file ?? null")));
   console.log(app.events().filter((e) => !["loaded", "unread", "switch"].includes(e.event)).map((e) => JSON.stringify(e)).join("\n"));
-} catch (e) { console.log("FAILED", e, app.events()); } finally { ui("source", source); console.log("input source restored:", ui("source")); await app.quit(); s.stop(); }
+} catch (e) { console.log("FAILED", e, app.events()); } finally { await app.quit(); s.stop(); process.exit(); }

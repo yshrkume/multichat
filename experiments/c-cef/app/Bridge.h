@@ -39,7 +39,7 @@ typedef void (^MCEventHandler)(NSString *event, NSDictionary<NSString *, id> *in
                        url:(NSString *)url
                  cachePath:(NSString *)cachePath
                chromeStyle:(BOOL)chromeStyle
-         refusePermissions:(BOOL)refuse
+        allowNotifications:(BOOL)allowNotifications
                    handler:(MCEventHandler)handler;
 - (void)openInView:(nullable NSView *)parent bounds:(NSRect)bounds;
 - (void)close;

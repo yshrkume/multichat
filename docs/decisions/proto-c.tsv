@@ -16,3 +16,7 @@ ts	phase	decision	why	evidence	result
 2026-12-25T05:58:51Z	version	版の遅れを調べた version-lag は消し、docs/research/engine-updates.md を正とした	同じことを2通りの数え方で残すと、どちらが正しいか分からなくなる	docs/research/engine-updates.md	version-lag.txt への参照は古い
 2026-12-25T05:58:51Z	gate	Gmail の関門は Alloy style の 156 を、専用の bundle ID、データ、キーチェーン項目で用意した	試験で消すデータや項目と、本物のログインを分ける。realAccount でデバッグの口とスイッチを禁じ、記録を絞る	experiments/c-cef/gmail/	ログイン画面と再起動後の Cookie の維持まで確かめた。ログインは持ち主が試す
 2026-12-25T06:30:18Z	gate	Info.plist に NSBluetoothAlwaysUsageDescription を足す	持ち主が Google のログインを進めたところで、TCC が Bluetooth の利用目的がないとしてアプリを終了させた（SIGABRT）。パスキーの確認で使うため	MultichatC-2026-12-25-152923.ips の termination	作り直した。ログインは持ち主が再度試す
+2026-12-25T06:59:29Z	review	外部リンクは http、https、mailto だけを macOS に渡す	行き先はページが決めるので、独自スキームでアプリを起動できた	evidence/raw/proto-c/links-before.txt と links.txt	試験用のアプリで、直す前は起動し、直したあとは起動しないことを確かめた
+2026-12-25T06:59:29Z	review	許可の自動応答を、この Mac の模擬サービスの origin だけにした	実サービスのログイン画面を開く確認でも、すべてを許可していた	evidence/raw/proto-c/sites.txt	5つの実サービスで通知と位置情報が拒否された。マイクとカメラは未検証（許可が必要）
+2026-12-25T06:59:29Z	review	確認を SIGINT、SIGHUP、SIGTERM で止めても、アプリ、テストサービス、入力ソースを片付ける	Node はシグナルで終わると exit の後始末を飛ばす	evidence/raw/proto-c/interrupt.txt	3つとも残りなし。次の実行も通った
+2026-12-25T06:59:29Z	upgrade	Cookie が消える原因は Chromium の c7ee20cc2303。推測を消し、ソースと模擬データの復号で裏を取った	既定でない場所のデータフォルダでは、v10 の鍵を使えないことにして別の鍵を使う	browser_process_impl.cc の 156、158、160 の差、evidence/proto-c/summary.md 1章	越えるのは一度だけ。止める切り替えは守りを弱めるので試さない

@@ -16,7 +16,7 @@ struct Config: Decodable {
     var switches: [String]?
     var debugPort: Int32?
     var keychain: String?  // Name of the keychain item that holds the cookie key. Without it, a mock.
-    /// For signing in for real: no test switches, no debugging port, refuses permission requests,
+    /// For signing in for real: no test switches, no debugging port, notifications allowed,
     /// and logs only what happened, never addresses, titles or tags.
     var realAccount: Bool?
     var title: String?
@@ -101,7 +101,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         for s in config.services {
             services.append(MCService(id: s.id, url: s.url, cachePath: config.dataDir + "/cef/" + s.id,
-                                      chromeStyle: chrome, refusePermissions: config.realAccount == true) { [weak self] event, info in
+                                      chromeStyle: chrome, allowNotifications: config.realAccount == true) { [weak self] event, info in
                 self?.handle(s.id, event, info)
             })
         }
@@ -157,6 +157,12 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let total = unread.values.reduce(0, +)
                 NSApp.dockTile.badgeLabel = total == 0 ? nil : String(total)
             }
+        case "external":
+            // The page picks this address. Anything but the web and mail could start an app or open a file.
+            let url = URL(string: info["url"] as! String)
+            let opens = config.openExternal == true && ["http", "https", "mailto"].contains(url?.scheme)
+            log.write(event, info.merging(["service": id, "opened": opens]) { $1 })
+            if opens, let url { NSWorkspace.shared.open(url) }
         case "loaded" where services[current].identifier != id:
             services[current].focus(true)  // A page that finishes loading takes the focus.
             fallthrough
@@ -164,9 +170,6 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
             log.write(event, info.merging(["service": id]) { $1 })
             if event == "gone" { crashed.insert(id) }
             if event == "loaded", crashed.remove(id) != nil { log.write("recovered", ["service": id]) }
-            if event == "external", config.openExternal == true, let url = URL(string: info["url"] as! String) {
-                NSWorkspace.shared.open(url)
-            }
         }
     }
 
