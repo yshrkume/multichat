@@ -11,11 +11,13 @@ typedef void (^MCEventHandler)(NSString *event, NSDictionary<NSString *, id> *in
 
 @interface MCRuntime : NSObject
 /// Loads the framework. Must run before any other call.
-+ (BOOL)load;
++ (BOOL)loadFramework;
 + (BOOL)startWithRootPath:(NSString *)root
                  switches:(NSArray<NSString *> *)switches
                 debugPort:(int)debugPort
                     ready:(dispatch_block_t)ready;
+/// Called when macOS has accepted or refused a notification Chromium handed it.
++ (void)observeNotifications:(void (^)(NSDictionary *userInfo, NSString *_Nullable error))handler;
 + (void)run;
 + (void)quit;
 + (void)shutdown;

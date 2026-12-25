@@ -5,7 +5,7 @@
 #   SIGN_IDENTITY=- signs ad hoc.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT="${MULTICHAT_LAB:-$HOME/multichat-lab}/c/build"
+OUT="${OUT:-${MULTICHAT_LAB:-$HOME/multichat-lab}/c/build}"
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Yasuhiro Kume (PA6YASKM84)}"
 CEF=$("$HERE/fetch-cef")
 ID=dev.yshrkume.multichat.proto-c

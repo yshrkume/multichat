@@ -1,5 +1,7 @@
 #import "Bridge.h"
+#import <UserNotifications/UserNotifications.h>
 #include <crt_externs.h>
+#import <objc/runtime.h>
 
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
@@ -167,10 +169,38 @@ class Client : public CefClient,
 
 }  // namespace
 
+// Chromium talks to UNUserNotificationCenter from this process, with this app's bundle ID,
+// and tells the embedder nothing. Watching the call is the only way to log the handover.
+static void (^gNotified)(NSDictionary *, NSString *);
+@implementation UNUserNotificationCenter (MCObserve)
+- (void)mc_addNotificationRequest:(UNNotificationRequest *)request
+            withCompletionHandler:(void (^)(NSError *))done {
+  NSDictionary *info = request.content.userInfo;
+  [self mc_addNotificationRequest:request withCompletionHandler:^(NSError *error) {
+    if (done) done(error);
+    dispatch_async(dispatch_get_main_queue(), ^{ gNotified(info, error.localizedDescription); });
+  }];
+}
+@end
+
+// Chromium only asks for permission while a page is visible, so a service that has never
+// been selected would stay silent. Allow the service's own origin up front.
+class ContextHandler : public CefRequestContextHandler {
+ public:
+  explicit ContextHandler(std::string url) : url_(std::move(url)) {}
+  void OnRequestContextInitialized(CefRefPtr<CefRequestContext> context) override {
+    context->SetContentSetting(url_, url_, CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS, CEF_CONTENT_SETTING_VALUE_ALLOW);
+  }
+
+ private:
+  std::string url_;
+  IMPLEMENT_REFCOUNTING(ContextHandler);
+};
+
 static CefScopedLibraryLoader *gLoader;
 
 @implementation MCRuntime
-+ (BOOL)load {
++ (BOOL)loadFramework {
   gLoader = new CefScopedLibraryLoader;
   return gLoader->LoadInMain();
 }
@@ -186,8 +216,19 @@ static CefScopedLibraryLoader *gLoader;
   CefString(&settings.root_cache_path) = root.UTF8String;
   CefString(&settings.cache_path) = [root stringByAppendingPathComponent:@"Default"].UTF8String;
   CefString(&settings.log_file) = [root stringByAppendingPathComponent:@"cef.log"].UTF8String;
+  // Without a name of its own the key is "Chromium Safe Storage", shared with every CEF app,
+  // and reading another app's item raises a keychain prompt.
+  CefString(&settings.keychain_service_name) = "Multichat Proto C Safe Storage";
+  CefString(&settings.keychain_account_name) = "Multichat Proto C";
   CefMainArgs args(*_NSGetArgc(), *_NSGetArgv());
   return CefInitialize(args, settings, new App(switches, ready), nullptr);
+}
++ (void)observeNotifications:(void (^)(NSDictionary *, NSString *))handler {
+  gNotified = [handler copy];
+  Class c = UNUserNotificationCenter.class;
+  method_exchangeImplementations(
+      class_getInstanceMethod(c, @selector(addNotificationRequest:withCompletionHandler:)),
+      class_getInstanceMethod(c, @selector(mc_addNotificationRequest:withCompletionHandler:)));
 }
 + (void)run { CefRunMessageLoop(); }
 + (void)quit { CefQuitMessageLoop(); }
@@ -216,7 +257,7 @@ static CefScopedLibraryLoader *gLoader;
     CefRequestContextSettings settings;
     settings.persist_session_cookies = true;
     CefString(&settings.cache_path) = cachePath.UTF8String;
-    _context = CefRequestContext::CreateContext(settings, nullptr);
+    _context = CefRequestContext::CreateContext(settings, new ContextHandler(url.UTF8String));
     _client = new Client(handler, Client::HostOf(url.UTF8String),
                          [cachePath stringByAppendingPathComponent:@"Downloads"]);
   }

@@ -139,6 +139,9 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let total = unread.values.reduce(0, +)
                 NSApp.dockTile.badgeLabel = total == 0 ? nil : String(total)
             }
+        case "loaded" where services[current].identifier != id:
+            services[current].focus(true)  // A page that finishes loading takes the focus.
+            fallthrough
         default:
             log.write(event, info.merging(["service": id]) { $1 })
             if event == "gone" { crashed.insert(id) }
@@ -162,11 +165,29 @@ guard let i = CommandLine.arguments.firstIndex(of: "--config"), i + 1 < CommandL
     fatalError("usage: --config <config.json>")
 }
 let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1])))
-precondition(MCRuntime.load(), "CEF framework missing")
+precondition(MCRuntime.loadFramework(), "CEF framework missing")
 let app = MCApplication.shared as! MCApplication
 let shell = Shell(config)
 shell.log.write("launched", ["pid": ProcessInfo.processInfo.processIdentifier])
 app.onTerminate = { shell.quit() }
+
+let center = UNUserNotificationCenter.current()
+// Provisional permission delivers quietly without asking whoever is at the screen.
+center.requestAuthorization(options: [.alert, .sound, .badge, .provisional]) { granted, error in
+    center.getNotificationSettings { settings in
+        let status = settings.authorizationStatus.rawValue
+        DispatchQueue.main.async {
+            shell.log.write("macos-permission", ["granted": granted, "status": status, "error": error?.localizedDescription ?? ""])
+        }
+    }
+}
+MCRuntime.observeNotifications { info, error in
+    let id = (info["notificationId"] as? String) ?? ""
+    let service = (info["notificationProfileId"] as? String) ?? ""
+    let tag = id.split(separator: "#").last.map(String.init) ?? ""
+    shell.log.write(error == nil ? "notification" : "notification-refused",
+                    ["service": service, "tag": tag, "id": id, "error": error ?? "", "keys": info.keys.map { "\($0)" }])
+}
 
 var switches = config.switches ?? []
 if config.realKeychain != true { switches.append("use-mock-keychain") }
