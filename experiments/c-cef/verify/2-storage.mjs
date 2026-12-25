@@ -15,7 +15,7 @@ const read = `(async () => ({ cookie: document.cookie, local: localStorage.getIt
     r.onsuccess = () => { const g = r.result.transaction("o").objectStore("o").get("who"); g.onsuccess = () => ok(g.result ?? null); }; }) }))()`;
 // Each round reads what the previous one left, writes new values, and leaves in another way.
 let expected = null;
-for (const [n, leave, wait] of [[1, "Cmd+Q", 500], [2, "SIGTERM", 500], [3, "SIGKILL", 1000], [4, "SIGKILL", 40000], [5, "Cmd+Q", 0]]) {
+for (const [n, leave, wait] of [[1, "Cmd+Q", 500], [2, "Dock > Quit", 0], [3, "SIGTERM", 500], [4, "SIGKILL", 40000], [5, "Cmd+Q", 0], [6, "Dock > Quit", 0]]) {
   const app = await launch("storage", { services }, { keep: n > 1 });
   try {
     await app.wait("loaded", null, 5);
@@ -32,7 +32,8 @@ for (const [n, leave, wait] of [[1, "Cmd+Q", 500], [2, "SIGTERM", 500], [3, "SIG
     expected = `round${n}`;
     await sleep(wait);
     console.log(`  leaving by ${leave} ${wait} ms after the last write`);
-    if (leave === "Cmd+Q") { app.key(12, "cmd"); await until("quit", () => !app.alive()); }
+    if (leave === "Cmd+Q") { app.key(12, "cmd"); await until("quit", () => !app.alive(), 10000); }
+    if (leave === "SIGTERM") { process.kill(app.pid, "SIGTERM"); await until("quit", () => !app.alive(), 10000); }
     if (leave === "SIGKILL") { process.kill(app.pid, "SIGKILL"); await sleep(1500); }
   } catch (e) { console.log("FAILED", e, app.events()); } finally { await app.quit(); }
   await sleep(1000);

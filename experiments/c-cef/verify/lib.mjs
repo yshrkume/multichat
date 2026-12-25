@@ -46,7 +46,7 @@ export async function serve(name, ...args) {
 export const services = (query = "") =>
   [1, 2, 3, 4, 5].map((n) => ({ id: `s${n}`, name: `S${n}`, url: `http://s${n}.localhost:${PORT}/${query}` }));
 
-export async function launch(name, config, { keep = false, direct = false } = {}) {
+export async function launch(name, config, { keep = false, direct = false, path: app = APP } = {}) {
   const dir = `${LAB}/c/run/${name}`;
   if (!keep) fs.rmSync(`${dir}/data`, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
@@ -55,8 +55,8 @@ export async function launch(name, config, { keep = false, direct = false } = {}
   const file = `${dir}/config.json`;
   fs.writeFileSync(file, JSON.stringify({ dataDir: `${dir}/data`, log, policy: "active", services: services(), debugPort: CDP, ...config }, null, 1));
   // `direct` keeps this shell as the responsible process, so the app borrows its privacy grants.
-  if (direct) spawn(`${APP}/Contents/MacOS/MultichatC`, ["--config", file], { stdio: "ignore", detached: true }).unref();
-  else sh("open", "-n", "--stderr", `${dir}/stderr.log`, APP, "--args", "--config", file);
+  if (direct) spawn(`${app}/Contents/MacOS/MultichatC`, ["--config", file], { stdio: "ignore", detached: true }).unref();
+  else sh("open", "-n", "--stderr", `${dir}/stderr.log`, app, "--args", "--config", file);
   const events = (event, service) => jsonl(log).filter((e) => (!event || e.event === event) && (!service || e.service === service));
   const { pid } = await until("launch", () => events("launched")[0]);
   let done = false;
@@ -78,8 +78,9 @@ export async function launch(name, config, { keep = false, direct = false } = {}
       .filter((m) => m[1] == pid || m[2] == pid)
       .map((m) => ({ pid: +m[1], type: m[3].match(/--type=(\S+)/)?.[1] ?? "browser", sub: m[3].match(/--utility-sub-type=(\S+)/)?.[1], id: m[3].match(/--renderer-client-id=(\d+)/)?.[1] })),
     async quit() {
-      if (alive()) process.kill(pid, "SIGTERM");
-      await until("quit", () => !alive(), 10000).catch(() => process.kill(pid, "SIGKILL"));
+      if (alive()) ui("quit", pid);
+      await until("quit", () => !alive(), 10000).catch(() => { console.log("DID NOT QUIT in 10 s, killed"); process.kill(pid, "SIGKILL"); });
+      if (!events("quit").length) console.log("NO CLEAN EXIT");
       done = true;
     },
   };

@@ -1,5 +1,5 @@
 // What a background page is still allowed to do, per policy, hide method and window state.
-//   node 3-policy.mjs [SECONDS_PER_STATE]
+//   node 3-policy.mjs [SECONDS_PER_STATE] [HIDE_METHOD]
 import { spawn } from "node:child_process";
 import { LAB, attach, launch, serve, sleep, ui } from "./lib.mjs";
 const SECONDS = Number(process.argv[2] ?? 8);
@@ -8,7 +8,8 @@ const PROBE = `(() => { const p = window.__p = { t: [], raf: 0 }; setInterval(()
 const READ = `(() => { const p = window.__p, gaps = p.t.slice(1).map((t, i) => t - p.t[i]);
   const r = { visibility: document.visibilityState, timers: p.t.length, maxGapMs: Math.round(Math.max(0, ...gaps)), raf: p.raf }; p.t = []; p.raf = 0; return r; })()`;
 const s = await serve("policy");
-for (const [policy, hide] of [["active", "hidden"], ["active", "stacked"], ["throttled", "hidden"], ["throttled", "stacked"], ["throttled", "detached"]]) {
+const CASES = [["active", "hidden"], ["active", "stacked"], ["throttled", "hidden"], ["throttled", "stacked"], ["throttled", "detached"]];
+for (const [policy, hide] of CASES.filter(([, h]) => !process.argv[3] || h === process.argv[3])) {
   const app = await launch("policy", { policy, hide });
   try {
     await app.wait("loaded", null, 5);

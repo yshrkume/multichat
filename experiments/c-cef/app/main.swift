@@ -45,6 +45,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var services: [MCService] = []
     var unread: [String: Int] = [:]
     var crashed: Set<String> = []
+    var detached: [String: NSView] = [:]  // CEF destroys the browser when its view is released.
     var current = 0
     var quitting = false
     var chrome: Bool { config.style == "chrome" }
@@ -118,6 +119,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .hidden: view.isHidden = !front
             case .stacked: if front { content.addSubview(view, positioned: .above, relativeTo: nil) }
             case .detached:
+                detached[s.identifier] = front ? nil : view
                 if front, view.superview == nil { content.addSubview(view) }
                 if !front { view.removeFromSuperview() }
             }
@@ -128,6 +130,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func handle(_ id: String, _ event: String, _ info: [String: Any]) {
         switch event {
         case "_created": arrange()
+        case "_closing": detached[id] = nil
         case "_closed":
             unread[id] = nil
             if quitting, !services.contains(where: \.open) { MCRuntime.quit() }
@@ -167,6 +170,8 @@ guard let i = CommandLine.arguments.firstIndex(of: "--config"), i + 1 < CommandL
 }
 let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1])))
 precondition(MCRuntime.loadFramework(), "CEF framework missing")
+// After a crash macOS asks whether to reopen the windows, and that dialog blocks the whole app.
+UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
 let app = MCApplication.shared as! MCApplication
 let shell = Shell(config)
 shell.log.write("launched", ["pid": ProcessInfo.processInfo.processIdentifier])
@@ -175,7 +180,9 @@ app.onTerminate = { shell.quit() }
 MCRuntime.bridgeNotifications { event, info, error in
     let id = (info["notificationId"] as? String) ?? ""
     let service = (info["notificationProfileId"] as? String) ?? ""
-    shell.log.write(event, ["service": service, "tag": id.split(separator: "#").last.map(String.init) ?? "", "id": id,
+    // "n#origin#TAG" from a page, "p#origin#1TAG" from a service worker, "p#origin#0N" when untagged.
+    let last = String(id.split(separator: "#").last ?? "")
+    shell.log.write(event, ["service": service, "tag": id.hasPrefix("p#") ? String(last.dropFirst()) : last, "id": id,
                             "error": error ?? ""])
     if event == "notification-clicked", let i = shell.services.firstIndex(where: { $0.identifier == service }) {
         shell.select(i)
@@ -183,6 +190,11 @@ MCRuntime.bridgeNotifications { event, info, error in
     }
     if event == "notification", config.clickNotifications == true {
         MCRuntime.clickNotification("r|\(service)|\(id)")
+    } else if event == "notification" {
+        UNUserNotificationCenter.current().getDeliveredNotifications { list in
+            let count = list.count
+            DispatchQueue.main.async { shell.log.write("notification-center", ["count": count]) }
+        }
     }
 }
 // Provisional permission delivers quietly without asking whoever is at the screen.
@@ -205,3 +217,4 @@ MCRuntime.run()
 // Profiles write cookies and localStorage when their last reference goes, which must be before shutdown.
 autoreleasepool { shell.services = [] }
 MCRuntime.shutdown()
+shell.log.write("quit")

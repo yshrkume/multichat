@@ -1,10 +1,11 @@
-import { launch, serve, attach, services, sleep, targets } from "./lib.mjs";
+import { launch, serve, attach, services, sleep, targets, ui } from "./lib.mjs";
 const s = await serve("smoke");
 const app = await launch("smoke", { policy: "active" });
 try {
   await app.wait("loaded", null, 5);
   await sleep(1500);
   console.log(app.procs());
+  console.log("sandboxed (1 = yes)\n" + ui("sandboxed", ...app.procs().map((p) => p.pid)));
   console.log(app.windows());
   console.log(app.shot("smoke-s1.png"));
   console.log((await targets()).map((t) => [t.type, t.url]));

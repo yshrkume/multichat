@@ -17,11 +17,11 @@ for (const mode of ["page", "sw", "worker"]) {
       await s.api("send?service=all&count=3&gap_ms=200");
       await sleep(4000);
       const sent = s.log().filter((e) => e.event === "sent" && e.t >= t - 5);
-      const got = app.events().filter((e) => e.event.startsWith("notification") && e.t >= t);
+      const got = app.events().filter((e) => /^notification(-refused)?$/.test(e.event) && e.t >= t);
       const lat = got.map((g) => { const x = sent.find((e) => e.service === g.service && String(e.id) === g.tag); return x ? g.t - x.t : NaN; }).sort((a, b) => a - b);
       console.log(`${mode} / ${state}: accepted by macOS ${got.filter((g) => g.event === "notification").length}, refused ${got.filter((g) => g.event === "notification-refused").length}, of ${sent.length} sent`,
         `latency ms min ${lat[0]?.toFixed(1)} max ${lat.at(-1)?.toFixed(1)}`, "unread", JSON.stringify(Object.fromEntries(app.events("unread").map((e) => [e.service, e.count]))));
-      if (got[0]) console.log("  e.g.", JSON.stringify(got[0]));
+      if (got[0]) console.log("  e.g.", JSON.stringify(got[0]), "| in Notification Center", app.events("notification-center").at(-1)?.count);
     }
   } catch (e) { console.log("FAILED", mode, e, app.events()); } finally { await app.quit(); }
   await sleep(1000);
@@ -31,7 +31,10 @@ const app = await launch("notify", { policy: "throttled", clickNotifications: tr
 try {
   await app.wait("loaded", null, 5); await sleep(1500);
   await s.api("send?service=s4&count=1"); await sleep(2500);
-  console.log("click:", app.events().slice(-3).map((e) => `${e.event} ${e.service}`).join(", "), "| page saw", s.log().filter((e) => e.event === "notification_clicked").map((e) => e.service).join(",") || "nothing");
+  console.log("click:", app.events().filter((e) => e.event !== "unread").slice(-3).map((e) => `${e.event} ${e.service}`).join(", "), "| page saw", s.log().filter((e) => e.event === "notification_clicked").map((e) => e.service).join(",") || "nothing");
+  const p = await attach("s1.localhost");
+  await p.eval(`new Notification("stays on screen", { tag: "sticky", requireInteraction: true }); 1`); await sleep(3000);
+  console.log("requireInteraction:", app.events("notification").some((e) => e.tag === "sticky") ? "accepted by macOS" : "lost");
 } catch (e) { console.log("FAILED click", e); } finally { await app.quit(); s.stop(); }
 
 if (process.argv.includes("--push")) {

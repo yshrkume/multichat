@@ -1,7 +1,8 @@
 // Calls, screen share, files, popups and links. Fake devices, so no privacy prompt appears.
 import fs from "node:fs";
 import { attach, launch, serve, sleep } from "./lib.mjs";
-const real = process.argv.includes("--screen");  // real screen capture instead of Chromium's fake one
+// --screen captures the real screen. macOS asks for permission the first time.
+const real = process.argv.includes("--screen");
 const s = await serve("media");
 const app = await launch("media", { policy: "active", style: process.env.STYLE,
   switches: [...(real ? [] : ["use-fake-device-for-media-stream"]), ...(process.env.SWITCHES?.split(" ") ?? [])] }, { direct: real });
@@ -21,11 +22,11 @@ try {
     await run("webrtc loopback", () => p.eval(`(async () => { const m = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
       const a = new RTCPeerConnection(), b = new RTCPeerConnection(); a.onicecandidate = (e) => b.addIceCandidate(e.candidate); b.onicecandidate = (e) => a.addIceCandidate(e.candidate);
       m.getTracks().forEach((t) => a.addTrack(t, m)); await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
-      await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription); await new Promise((r) => setTimeout(r, 4000));
+      await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription); await new Promise((r) => setTimeout(r, 6000));
       const out = []; (await b.getStats()).forEach((x) => { if (x.type === "inbound-rtp") out.push([x.kind, x.framesDecoded ?? x.packetsReceived, x.decoderImplementation]); });
       const codecs = []; (await a.getStats()).forEach((x) => { if (x.type === "codec") codecs.push(x.mimeType); }); a.close(); b.close(); m.getTracks().forEach((t) => t.stop()); return { out, codecs, state: b.iceConnectionState }; })()`, true));
   }
-  await run("screen share", () => p.eval(`Promise.race([navigator.mediaDevices.getDisplayMedia({ video: true }).then(async (m) => { const t = m.getVideoTracks()[0], v = document.createElement("video");
+  if (real) await run("screen share", () => p.eval(`Promise.race([navigator.mediaDevices.getDisplayMedia({ video: true }).then(async (m) => { const t = m.getVideoTracks()[0], v = document.createElement("video");
       v.srcObject = m; v.muted = true; await v.play(); await new Promise((r) => setTimeout(r, 1500)); const c = document.createElement("canvas"); c.width = 64; c.height = 36; const g = c.getContext("2d"); g.drawImage(v, 0, 0, 64, 36);
       const colors = new Set(g.getImageData(0, 0, 64, 36).data).size; const r = { settings: t.getSettings(), label: t.label, distinctValues: colors }; t.stop(); return r; }),
     new Promise((r) => setTimeout(() => r("still waiting after 8 s"), 8000))])`, true));

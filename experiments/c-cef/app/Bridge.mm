@@ -100,6 +100,15 @@ class Client : public CefClient,
       Emit(@"popup-opened", @{@"alloy" : @(b->GetHost()->GetRuntimeStyle() == CEF_RUNTIME_STYLE_ALLOY)});
     }
   }
+  // By default CEF closes the browser by closing the whole window it sits in, which here holds
+  // the other services too. Taking just this view out of the window finishes the close instead.
+  bool DoClose(CefRefPtr<CefBrowser> b) override {
+    if (!Main(b) || b->GetHost()->GetRuntimeStyle() != CEF_RUNTIME_STYLE_ALLOY) return false;
+    NSView *view = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(b->GetHost()->GetWindowHandle());
+    Emit(@"_closing", @{});  // The shell lets go of a detached view here, so hold it first.
+    dispatch_async(dispatch_get_main_queue(), ^{ [view removeFromSuperview]; });
+    return true;
+  }
   void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
     if (!Main(b)) return Emit(@"popup-closed", @{});
     main_ = nullptr;
@@ -132,9 +141,10 @@ class Client : public CefClient,
     cb->Continue(CEF_PERMISSION_RESULT_ACCEPT);
     return true;
   }
-  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString &origin,
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame>, const CefString &origin,
                                       uint32_t want, CefRefPtr<CefMediaAccessCallback> cb) override {
     Emit(@"media-access", @{@"origin" : ToNS(origin), @"want" : @(want)});
+    if (b->GetHost()->GetRuntimeStyle() == CEF_RUNTIME_STYLE_CHROME) return false;  // Chrome asks by itself.
     cb->Continue(want);
     return true;
   }
