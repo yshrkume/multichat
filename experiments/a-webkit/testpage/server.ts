@@ -31,7 +31,9 @@ Bun.serve({
     const url = new URL(req.url);
     const service = url.hostname.split(".")[0];
     switch (url.pathname) {
-      case "/": return page("chat.html", "text/html; charset=utf-8");
+      case "/":
+        log({ event: "request", service, userAgent: req.headers.get("user-agent") });
+        return page("chat.html", "text/html; charset=utf-8");
       case "/caps": return page("caps.html", "text/html; charset=utf-8");
       case "/sw.js": return page("sw.js", "text/javascript");
       case "/ws": return server.upgrade(req, { data: { service } }) ? undefined : new Response("no", { status: 400 });

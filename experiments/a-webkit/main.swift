@@ -9,11 +9,14 @@ struct Service: Decodable {
     let hide: String?       // detach | hidden | stacked | beacon
     let inactive: String?   // none | throttle | suspend
     let bridge: Bool?
+    let internalHosts: [String]?   // domains that stay in the app when opened in a new window
 }
 
 struct Config: Decodable {
     let dataDir: String, log: String, policy: String
     let services: [Service]
+    let title: String?, width: Double?, height: Double?
+    let real: Bool?         // a real account is signed in: log only what `Log.allowed` lists
     // Test-only additions to the shared format.
     let external: String?   // "log" records external links without opening the browser
     let quiet: Bool?        // passive notifications: Notification Center only, no banner
@@ -26,14 +29,25 @@ struct Config: Decodable {
 func now() -> Double { Date().timeIntervalSince1970 * 1000 }
 
 final class Log {
+    /// With a real account, these events and fields are all that reaches the disk.
+    static let allowed: [String: Set<String>] = [
+        "launched": ["pid"], "loaded": ["service"], "gone": ["service", "reason"], "recovered": ["service"],
+        "notification": ["service"], "unread": ["service", "count"], "quit": [],
+    ]
     let handle: FileHandle
-    init(_ path: String) {
+    let real: Bool
+    init(_ path: String, real: Bool) {
+        self.real = real
         if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
         handle = FileHandle(forWritingAtPath: path)!
         handle.seekToEndOfFile()
     }
     func write(_ event: String, _ fields: [String: Any] = [:]) {
         var row = fields
+        if real {
+            guard let keep = Log.allowed[event] else { return }
+            row = fields.filter { keep.contains($0.key) }
+        }
         row["event"] = event
         row["t"] = row["t"] ?? now()
         handle.write(try! JSONSerialization.data(withJSONObject: row, options: [.sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8))
@@ -47,7 +61,7 @@ guard let flag = args.firstIndex(of: "--config"), flag + 1 < args.count else {
 let config = try! JSONDecoder().decode(Config.self, from: Data(contentsOf: URL(fileURLWithPath: args[flag + 1])))
 let dataDir = URL(fileURLWithPath: config.dataDir)
 try! FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
-let log = Log(config.log)
+let log = Log(config.log, real: config.real == true)
 let bridgeSource = try! String(contentsOf: Bundle.main.url(forResource: "bridge", withExtension: "js")!, encoding: .utf8)
 
 /// WebKit picks the folder of an identified store (~/Library/WebKit/<bundle id>). Only the
@@ -86,14 +100,20 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
         case "suspend": c.preferences.inactiveSchedulingPolicy = .suspend
         default: c.preferences.inactiveSchedulingPolicy = .none
         }
-        let flag = service.bridge == false ? "window.__NO_BRIDGE = true;\n" : ""
-        c.userContentController.addUserScript(WKUserScript(source: flag + bridgeSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        c.userContentController.add(self, name: "bridge")
+        // The message handler lives in its own world, so pages never see window.webkit, and the page
+        // half runs only on the service's own host: a sign-in page gets an untouched WKWebView.
+        let channel = "mc" + UUID().uuidString
+        let world = WKContentWorld.world(name: "multichat")
+        let relay = "document.addEventListener('\(channel)', (e) => webkit.messageHandlers.bridge.postMessage(JSON.parse(e.detail)));"
+        let options = "{channel: '\(channel)', host: '\(URL(string: service.url)!.host!)', bridge: \(service.bridge != false), probe: \(config.control == true)}"
+        c.userContentController.add(self, contentWorld: world, name: "bridge")
+        c.userContentController.addUserScript(WKUserScript(source: relay, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+        c.userContentController.addUserScript(WKUserScript(source: bridgeSource + "(\(options));", injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: c)
         w.autoresizingMask = [.width, .height]
         w.navigationDelegate = self
         w.uiDelegate = self
-        w.isInspectable = true
+        w.isInspectable = config.control == true
         titleWatch = w.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.titleChanged() } }
         web = w
         w.load(URLRequest(url: URL(string: service.url)!))
@@ -153,6 +173,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
     }
 
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        guard w === web else { w.reload(); return }
         // The public callback carries no reason (crash, memory limit, kill).
         log.write("gone", ["service": service.id, "reason": "unknown"])
         recovering = true
@@ -191,7 +212,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
         let url = action.request.url
         let home = URL(string: service.url)?.host
         let blank = url == nil || url!.absoluteString.isEmpty || url!.scheme == "about"
-        if !blank, url!.host != home {
+        // While the main page is away from its own host it is signing in, so nothing leaves the app.
+        let signingIn = web?.url?.host != home
+        let inside = ([home ?? ""] + (service.internalHosts ?? [])).contains { url?.host == $0 || url?.host?.hasSuffix("." + $0) == true }
+        if !blank, !inside, !signingIn {
             log.write("external", ["service": service.id, "url": url!.absoluteString])
             if config.external != "log", ["http", "https", "mailto"].contains(url!.scheme) { NSWorkspace.shared.open(url!) }
             return nil
@@ -228,7 +252,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
 
     func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         log.write("mediaPermission", ["service": service.id, "type": type.rawValue, "origin": origin.host])
-        decisionHandler(.grant)
+        decisionHandler(.prompt)
     }
 
     func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping () -> Void) {
@@ -254,9 +278,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
 
     func applicationDidFinishLaunching(_: Notification) {
         log.write("launched", ["pid": ProcessInfo.processInfo.processIdentifier])
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: config.width ?? 1280, height: config.height ?? 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "ProtoA"
+        window.title = config.title ?? "ProtoA"
         window.center()
         window.delegate = self
         buildMenu()
@@ -271,9 +295,36 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         if config.control == true { listen() }
+        signal(SIGTERM, SIG_IGN)
+        terminate.setEventHandler { NSApp.terminate(nil) }
+        terminate.resume()
+        writeStatus()
         if config.activity == true {
             activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "chat")
         }
+    }
+
+    let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    let probe = WKWebView(frame: .zero, configuration: {
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = .nonPersistent()
+        return c
+    }())
+
+    /// Read by gmail-open --status. The user agent comes from a blank page, not from the service's page.
+    func writeStatus() {
+        let engine = Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        probe.evaluateJavaScript("navigator.userAgent") { ua, _ in
+            let status: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier, "engine": "WebKit \(engine)", "userAgent": ua as? String ?? "?"]
+            try? JSONSerialization.data(withJSONObject: status, options: [.sortedKeys, .withoutEscapingSlashes]).write(to: dataDir.appendingPathComponent("status.json"))
+        }
+    }
+
+    func applicationWillTerminate(_: Notification) { log.write("quit") }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil)
+        return true
     }
 
     func buildMenu() {

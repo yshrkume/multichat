@@ -1,11 +1,13 @@
-// Injected into the page world of every frame at document start.
+// Runs in the page world of every frame at document start, called with {channel, host, bridge, probe}.
 // WKWebView has no public API for web notifications, so the page's Notification
 // is replaced with one that posts to the native side.
-(() => {
-  const post = (m) => webkit.messageHandlers.bridge.postMessage(m);
+((options) => {
+  if (location.hostname !== options.host) return;
+  // The native side listens in an isolated world, which shares only the DOM with this one.
+  const post = (m) => document.dispatchEvent(new CustomEvent(options.channel, { detail: JSON.stringify(m) }));
 
   const describe = (f) => { try { return f(); } catch (e) { return `throws ${e.name}`; } };
-  window.__native = {
+  if (options.probe) window.__native = {
     Notification: typeof window.Notification,
     permission: describe(() => window.Notification?.permission ?? null),
     PushManager: typeof window.PushManager,
@@ -17,7 +19,7 @@
     getDisplayMedia: describe(() => typeof navigator.mediaDevices.getDisplayMedia),
     isSecureContext,
   };
-  if (window.__NO_BRIDGE) return;
+  if (!options.bridge) return;
 
   const live = new Map();
   let next = 0;
@@ -63,4 +65,4 @@
   }
   navigator.setAppBadge = async (n) => post({ kind: "badge", count: n ?? -1 });
   navigator.clearAppBadge = async () => post({ kind: "badge", count: 0 });
-})();
+})

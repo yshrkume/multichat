@@ -14,8 +14,9 @@ func rect(_ w: [String: Any]) -> CGRect { CGRect(dictionaryRepresentation: w[kCG
 func bar() -> CGRect? { windows().first { name($0) == owner && rect($0).width == NSScreen.screens[0].frame.width && rect($0).minY == 0 }.map(rect) }
 
 func click(_ p: CGPoint) -> Bool {
-    // Notification Center keeps a transparent window over the whole screen; clicks pass through it.
-    func onPicker() -> Bool { windows().first { rect($0).contains(p) && name($0) != "Notification Center" }.map(name) == owner }
+    // These keep a transparent window over the whole screen; clicks pass through it.
+    let overlays = ["Notification Center", "Dock"]
+    func onPicker() -> Bool { windows().first { rect($0).contains(p) && !overlays.contains(name($0)) }.map(name) == owner }
     func post(_ t: CGEventType) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(80_000) }
     let back = CGEvent(source: nil)!.location
     defer { CGWarpMouseCursorPosition(back) }
