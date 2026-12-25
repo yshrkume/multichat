@@ -55,7 +55,8 @@ let args = Array(CommandLine.arguments.dropFirst())
 switch args.first ?? "" {
 case "windows": // front to back; optional pid filter
     let pids = Set(args.dropFirst().compactMap { Int($0) })
-    let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as! [[String: Any]]
+    // Only the on-screen list is in front-to-back order.
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as! [[String: Any]]
     for w in list {
         let pid = w[kCGWindowOwnerPID as String] as! Int
         guard pids.contains(pid) else { continue }
@@ -109,6 +110,27 @@ case "axpress": // axpress <pid> <text>: press the element, or its nearest paren
         }
     }
     out(["ok": done])
+case "axdo": // axdo <pid> <text> [action]: list the actions around the element, or perform the one that contains `action`
+    var names: [String] = [], done = false
+    walk(AXUIElementCreateApplication(pid_t(args[1])!), 25) { e in
+        let texts = [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].compactMap { attr(e, $0) as? String }
+        guard names.isEmpty, attr(e, kAXRoleAttribute) as? String != "AXMenuItem", texts.contains(where: { $0.contains(args[2]) }) else { return }
+        var node: AXUIElement? = e
+        while let n = node, !done {
+            var list: CFArray?
+            AXUIElementCopyActionNames(n, &list)
+            for name in list as? [String] ?? [] {
+                names.append((attr(n, kAXRoleAttribute) as? String ?? "") + " " + name)
+                if args.count > 3, !done, name.contains(args[3]) { done = AXUIElementPerformAction(n, name as CFString) == .success }
+            }
+            node = attr(n, kAXParentAttribute).map { $0 as! AXUIElement }
+        }
+    }
+    out(["done": done, "actions": names])
+case "axmove": // axmove <pid> <x> <y>: move the first window, as a person dragging it would
+    var p = CGPoint(x: Double(args[2])!, y: Double(args[3])!)
+    let windows = attr(AXUIElementCreateApplication(pid_t(args[1])!), kAXWindowsAttribute) as? [AXUIElement] ?? []
+    out(["ok": AXUIElementSetAttributeValue(windows[0], kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &p)!) == .success])
 case "axfront": // bring one process to the front through Accessibility
     out(["ok": AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid_t(args[1])!), kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success])
 case "hide", "unhide":
@@ -134,16 +156,17 @@ case "text": // any characters, typed without an input method
     }
 case "click":
     click(CGPoint(x: Double(args[1])!, y: Double(args[2])!))
-case "drag":
+case "cover": // cover <x> <y> <w> <h> <seconds>: an opaque window on top, without taking focus
     let v = args.dropFirst().map { Double($0)! }
-    let from = CGPoint(x: v[0], y: v[1]), to = CGPoint(x: v[2], y: v[3])
-    post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: from, mouseButton: .left)!)
-    for i in 1...30 {
-        usleep(16_000)
-        let p = CGPoint(x: from.x + (to.x - from.x) * Double(i) / 30, y: from.y + (to.y - from.y) * Double(i) / 30)
-        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left)!)
-    }
-    post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: to, mouseButton: .left)!)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let window = NSWindow(contentRect: CGRect(x: v[0], y: NSScreen.screens[0].frame.height - v[1] - v[3], width: v[2], height: v[3]),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    window.backgroundColor = .black
+    window.level = .floating
+    window.orderFrontRegardless()
+    DispatchQueue.main.asyncAfter(deadline: .now() + v[4]) { exit(0) }
+    app.run()
 case "input": // input list | input current | input <id>
     let list = TISCreateInputSourceList(nil, false).takeRetainedValue() as! [TISInputSource]
     func id(_ s: TISInputSource) -> String { Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty(s, kTISPropertyInputSourceID)).takeUnretainedValue() as String }

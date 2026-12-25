@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from lib import (CFT, CHROME, KEEP_AWAKE, LAB, PORT, ROOT, SERVICES, Bench, Chrome, ProtoD, Raw, family, fresh, kind,
+from lib import (BUNDLE, CFT, CHROME, KEEP_AWAKE, LAB, PORT, ROOT, SERVICES, Bench, Chrome, ProtoD, Raw, family, fresh, kind,
                  processes, tool, url)
 
 KEYS = {"s1": 18, "s2": 19, "s3": 20, "s4": 21, "s5": 23}
@@ -130,14 +130,14 @@ def order(pids):
 def shell(isolation, **config):
     raw = Raw(f"shell-{isolation}")
     bench = Bench(raw)
-    app = ProtoD(raw, isolation, isolation=isolation, **config)
+    app = ProtoD(raw, isolation, isolation=isolation, grantNotifications=True, **config)
     try:
         app.wait("loaded", 5, 40)
         time.sleep(2)
         chromes = app.chromes()
         raw.note("started", ms_to_all_loaded=round(app.events("loaded")[-1]["t"] - app.started), chromes=len(chromes))
-        raw.note("cmd-tab", apps=tool("apps", "com.google.chrome") + tool("apps", "dev.yshrkume.multichat.proto-d"))
-        raw.note("dock", items=tool("dock", "Google Chrome", "ProtoD"))
+        raw.note("cmd-tab", apps=tool("apps", "dev.yshrkume.multichat.proto-d"))
+        raw.note("dock", items=tool("dock", "ProtoD"))
         raw.note("front", app=tool("front")[0], windows=order(chromes))
         raw.screen("started")
 
@@ -148,16 +148,15 @@ def shell(isolation, **config):
             switched = [e for e in app.events("switch") if e["t"] >= sent - 50]
             top = order(chromes)[:1]
             color = band(raw, top[0]["id"]) if top else None
-            raw.note("switch", want=s, hotkey_ms=round(switched[0]["t"] - sent) if switched else None,
-                     front=tool("front")[0], top_window=top, band=color)
+            raw.note("switch", want=s, logged=[e["service"] for e in switched], front=tool("front")[0], top_window=top, band=color)
         raw.screen("after-switches")
 
         # The sidebar must follow a dragged Chrome window, and the next service must open there too.
         w = order(chromes)[0]["b"]
-        tool("drag", w[0] + 500, w[1] + 12, w[0] + 560, w[1] + 72, ours=[app.pid, *chromes])
+        tool("axmove", tool("front")[0]["pid"], w[0] + 60, w[1] + 60)
         time.sleep(0.6)
         side = [x for x in tool("windows", app.pid) if x["on"] and x["b"][2] == 72]
-        raw.note("drag", window_was=w, window_now=order(chromes)[0]["b"], sidebar=[x["b"] for x in side])
+        raw.note("moved", window_was=w, window_now=order(chromes)[0]["b"], sidebar=[x["b"] for x in side])
         tool("axpress", app.pid, "S3")
         time.sleep(1)
         raw.note("sidebar-click", events=app.events("switch")[-1:], front=tool("front")[0], windows=order(chromes)[:2])
@@ -183,7 +182,7 @@ def band(raw, window):
     start, width, height = (int.from_bytes(data[o:o + 4], "little", signed=True) for o in (10, 18, 22))
     depth = int.from_bytes(data[28:30], "little") // 8
     row = (width * depth + 3) // 4 * 4
-    for y in range(25, 60):
+    for y in range(25, 130):  # an info bar may push the page down
         line = height - 1 - y if height > 0 else y
         b, g, r = data[start + line * row + 640 * depth:][:3]
         for name, (cr, cg, cb) in COLORS.items():
@@ -192,8 +191,8 @@ def band(raw, window):
     return None
 
 
-def probe_shell(isolation):
-    raw, bench, app, chromes = shell(isolation)
+def probe_shell(isolation, hide=""):
+    raw, bench, app, chromes = shell(isolation, hideOthers=hide == "hide")
     try:
         # Full screen puts the Chrome window in its own Space. Is the sidebar there as well?
         tool("key", 3, "cmd,ctrl", ours=[app.pid, *chromes])
@@ -228,9 +227,10 @@ def recovery(isolation):
         app.wait("loaded", 5, 40)
         time.sleep(2)
 
-        def episode(label, pid):
+        def episode(label, *pids):
             mark = time.time() * 1000
-            os.kill(pid, signal.SIGKILL)
+            for pid in pids:
+                os.kill(pid, signal.SIGKILL)
             time.sleep(12)
             rows = [e for e in app.events() if e["t"] >= mark]
             raw.note(label, gone=[(e["service"], e["reason"], round(e["t"] - mark)) for e in rows if e["event"] == "gone"],
@@ -238,7 +238,7 @@ def recovery(isolation):
                      connected=sum(bool(s["clients"]) for s in bench.get("/api/state").values()))
 
         browser = app.chromes()[0]
-        episode("renderer-killed", next(p for p, k in family(browser).items() if k == "renderer"))
+        episode("renderers-killed", *[p for p, k in family(browser).items() if k == "renderer"])
         episode("gpu-killed", next(p for p, k in family(browser).items() if k == "gpu-process"))
         episode("browser-killed", browser)
         # If ProtoD itself dies, its Chromes see the pipe close.
@@ -266,6 +266,29 @@ def banners(text):
     return tool("axfind", center(), text)
 
 
+def answer_prompt(raw, name):
+    """Allow notifications for one of our own bundle ids when macOS asks. The exact action name matters:
+    the first action that merely contains "Allow" is "Don't Allow"."""
+    for _ in range(5):
+        found = tool("axdo", center(), f"“{name}” Notifications", "Name:Allow")[0]
+        if found["actions"]:
+            break
+        time.sleep(1)
+    raw.note("prompt", name=name, asked=bool(found["actions"]), allowed=found["done"])
+
+
+def allow():
+    raw = Raw("allow")
+    chrome = Chrome(fresh("allow"), ["--app=" + url("s1")])
+    try:
+        time.sleep(3)
+        answer_prompt(raw, "ProtoD Chrome")
+        time.sleep(1)
+        raw.screen("answered")
+    finally:
+        chrome.stop()
+
+
 def notify(isolation, notify_mode="page", policy="active"):
     raw = Raw(f"notify-{isolation}-{notify_mode}-{policy}")
     bench = Bench(raw)
@@ -275,8 +298,6 @@ def notify(isolation, notify_mode="page", policy="active"):
         app.wait("loaded", 5, 40)
         time.sleep(6)
         raw.note("permission", states=[(e["service"], e["state"]) for e in bench.events("permission")])
-        raw.note("system-prompt", found=banners("Google Chrome for Testing"))
-        raw.screen("before")
         hotkey(app, "s1")
         time.sleep(1)
         for s in ("s3", "s5", "s2"):
@@ -296,11 +317,11 @@ def notify(isolation, notify_mode="page", policy="active"):
             time.sleep(2)
             top = order(app.chromes())[:1]
             raw.note("clicked", service=s, before=front_before, after=tool("front")[0],
-                     page_got_click=[(e["service"], e["id"]) for e in bench.events("notification_clicked", since=mark)],
+                     relayed=[e["service"] for e in app.events("click") if e["t"] >= mark], page_got_click=[(e["service"], e["id"]) for e in bench.events("notification_clicked", since=mark)],
                      top_band=band(raw, top[0]["id"]) if top else None)
             hotkey(app, "s1")
             time.sleep(1)
-        raw.note("dock", items=tool("dock", "Google Chrome", "ProtoD"))
+        raw.note("dock", items=tool("dock", "ProtoD"))
     finally:
         app.stop()
         bench.stop()
@@ -310,33 +331,40 @@ def wipe():
     """Does quitting one Chrome clear another Chrome's delivered notifications?"""
     raw = Raw("wipe")
     bench = Bench(raw)
-    chromes = {}
+    chromes, sessions = {}, {}
+    # Chrome answers this from macOS's own list of delivered notifications.
+    count = "navigator.serviceWorker.ready.then(r=>r.getNotifications()).then(n=>n.length)"
     try:
         for s in ("s1", "s2"):
-            c = chromes[s] = Chrome(fresh(f"wipe-{s}"), KEEP_AWAKE + ["--app=about:blank"])
+            c = chromes[s] = Chrome(fresh(f"wipe-{s}"), KEEP_AWAKE + [f"--app={url(s, '?notify=sw')}"])
+            sessions[s] = c.attach(c.page(f"{s}.localhost"))
             c.call("Browser.setPermission", permission={"name": "notifications"}, setting="granted", origin=url(s)[:-1])
-            target = c.page("about:blank")
-            c.call("Page.navigate", session=c.attach(target), url=url(s))
+            c.call("Page.reload", session=sessions[s])
         raw.note("connected", both=bench.wait_clients(2))
         time.sleep(3)
-        sent = bench.post("/api/send", service="s1")["sent"][0]
-        time.sleep(2)
-        c = chromes["s1"]
-        session = c.attach(c.page("s1.localhost"))
-        listed = "navigator.serviceWorker.getRegistration().then(r=>r?r.getNotifications().then(n=>n.length):-1)"
-        raw.note("delivered", shown=len(bench.events("notification_shown")), banner=bool(banners(f"S1 #{sent['id']}")))
-        raw.screen("before-quit")
+        for s in ("s1", "s2"):
+            bench.post("/api/send", service=s)
+        time.sleep(3)
+        raw.note("before", **{s: chromes[s].eval(sessions[s], count) for s in chromes})
         chromes["s2"].stop()
-        time.sleep(1.5)
-        raw.note("after-quit-of-s2", banner=bool(banners(f"S1 #{sent['id']}")), closed_events=c.eval(session, listed))
-        raw.screen("after-quit")
+        time.sleep(3)
+        raw.note("after-quit-of-s2", s1=chromes["s1"].eval(sessions["s1"], count))
+        # The same again, but this time the other Chrome is killed.
+        c = chromes["s2"] = Chrome(fresh("wipe-s2b"), KEEP_AWAKE + [f"--app={url('s2', '?notify=sw')}"])
+        time.sleep(3)
+        bench.post("/api/send", service="s1")
+        time.sleep(3)
+        raw.note("before-kill", s1=chromes["s1"].eval(sessions["s1"], count))
+        os.kill(c.pid, signal.SIGKILL)
+        time.sleep(3)
+        raw.note("after-kill-of-s2", s1=chromes["s1"].eval(sessions["s1"], count))
     finally:
         for c in chromes.values():
             c.stop()
         bench.stop()
 
 
-PROBES = {"notify": notify, "wipe": wipe, "isolation": isolation, "shell": probe_shell, "recovery": recovery}
+PROBES = {"allow": allow, "notify": notify, "wipe": wipe, "isolation": isolation, "shell": probe_shell, "recovery": recovery}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in PROBES:

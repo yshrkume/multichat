@@ -39,6 +39,9 @@ final class App: NSObject, NSApplicationDelegate {
             self, selector: #selector(activationChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.followWindow() }
 
+        // Chrome announces a changed title only with some other change, so the unread count is polled.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.readTitles() }
+
         switch config.isolation ?? .dataDir {
         case .dataDir:
             for tile in tiles { tile.chrome = makeChrome(dir: "services/" + tile.service.id) }
@@ -122,18 +125,14 @@ final class App: NSObject, NSApplicationDelegate {
         switch method {
         case "Target.attachedToTarget":
             let page = params["sessionId"] as! String
-            let url = info["url"] as? String ?? ""
             let key = ObjectIdentifier(chrome)
             if info["openerId"] == nil, let next = waiting[key]?.first {
                 waiting[key]!.removeFirst()
                 adopt(next, target: targetID!, session: page, context: info["browserContextId"] as? String)
                 if let after = waiting[key]?.first { chrome.forward(profile: after.profile, url: after.service.url) }
             } else {
-                extraPage(chrome, target: targetID!, session: page, url: url, opener: info["openerId"] as? String)
+                extraPage(chrome, target: targetID!, session: page, opener: info["openerId"] as? String)
             }
-        case "Target.targetInfoChanged":
-            guard let tile, let title = info["title"] as? String else { return }
-            setUnread(tile, title.prefixMatch(of: #/\((\d+)\)/#).flatMap { Int($0.1) } ?? 0)
         case "Target.targetCrashed":
             guard let tile else { return }
             tile.lost = true
@@ -145,11 +144,21 @@ final class App: NSObject, NSApplicationDelegate {
             tile.target = nil; tile.session = nil; tile.lost = true
             Log.event("gone", ["service": tile.service.id, "reason": "window-closed"])
             reopen(tile)
+        case "Page.windowOpen":
+            tile?.opening = params["url"] as? String
         case "Page.loadEventFired":
             if let tile { loaded(tile) }
         case "Runtime.bindingCalled":
             guard let tile, params["name"] as? String == "__protoD" else { return }
-            Log.event("notification", ["service": tile.service.id, "tag": params["payload"] as? String ?? ""])
+            let payload = (params["payload"] as? String ?? "").split(separator: ":", maxSplits: 1).map(String.init)
+            if payload.first == "click" {
+                // With five Chromes macOS delivers the click to the right one but brings another to the
+                // front, so take the front back once that has happened.
+                Log.event("click", ["service": tile.service.id])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.select(tile.index) }
+            } else {
+                Log.event("notification", ["service": tile.service.id, "tag": payload.last ?? ""])
+            }
         default:
             break
         }
@@ -194,8 +203,10 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// A page Chrome opened by itself: window.open or a link with target=_blank. It is paused
     /// before its first request, so an outside link can go to the default browser instead.
-    func extraPage(_ chrome: Chrome, target: String, session: String, url: String, opener: String?) {
+    func extraPage(_ chrome: Chrome, target: String, session: String, opener: String?) {
         let owner = tiles.first { $0.target != nil && $0.target == opener } ?? tiles.first { $0.chrome === chrome }!
+        let url = owner.opening ?? ""
+        owner.opening = nil
         let inside = owner.owns(url) || !url.hasPrefix("http")
         Log.event("window", ["service": owner.service.id, "url": url, "inside": inside])
         if inside || config.external == .ignore {
@@ -293,6 +304,18 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    func readTitles() {
+        for chrome in chromes where chrome.pid > 0 {
+            chrome.send("Target.getTargets", ["filter": [["type": "page"]]]) { [weak self] in
+                for info in $0["targetInfos"] as? [[String: Any]] ?? [] {
+                    guard let self, let title = info["title"] as? String,
+                          let tile = self.tiles.first(where: { $0.target != nil && $0.target == info["targetId"] as? String }) else { continue }
+                    self.setUnread(tile, title.prefixMatch(of: #/\((\d+)\)/#).flatMap { Int($0.1) } ?? 0)
+                }
+            }
+        }
+    }
+
     func setUnread(_ tile: Tile, _ count: Int) {
         guard tile.unread != count else { return }
         tile.unread = count
@@ -330,14 +353,15 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Reports when a page's own notification reached the platform. Service worker
+    /// Reports when a page's own notification was shown or clicked. Service worker
     /// notifications never pass through here.
     static let hook = """
     (() => { if (!window.Notification || window.Notification.__protoD) return;
       const Native = window.Notification;
       const Wrapped = new Proxy(Native, { construct(target, args, self) {
         const n = Reflect.construct(target, args, target);
-        n.addEventListener('show', () => window.__protoD(String(n.tag)));
+        n.addEventListener('show', () => window.__protoD('show:' + n.tag));
+        n.addEventListener('click', () => window.__protoD('click:' + n.tag));
         return n; } });
       Wrapped.__protoD = true;
       window.Notification = Wrapped; })()

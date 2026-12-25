@@ -16,9 +16,10 @@ REPO = os.path.dirname(os.path.dirname(ROOT))
 LAB = os.path.expanduser("~/multichat-lab/d")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 CFT = LAB + "/cft/v{}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
-# The default. Any Chrome that quits normally clears every delivered com.google.Chrome notification,
-# the owner's included, so the installed Chrome is used only where the brand matters.
-TESTING = CFT.format(112)
+# The default: Chrome for Testing 159.0.8154.112 copied under our own bundle id (see README). macOS keys
+# links, notifications and permissions by bundle id, so the owner's Chrome and its settings stay out of it.
+BUNDLE = "dev.yshrkume.multichat.proto-d.browser"
+TESTING = LAB + "/cft/own/ProtoD Chrome.app/Contents/MacOS/Google Chrome for Testing"
 PORT = 47140
 SERVICES = ["s1", "s2", "s3", "s4", "s5"]
 COMMON = ["--use-mock-keychain", "--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble"]

@@ -3,14 +3,27 @@
 
   usage: scripts/machine-lock measure -- experiments/d-chrome/probe/web.py <probe> [arguments]
 """
+import base64
+import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import time
+import zlib
 
-from lib import (CFT, CHROME, KEEP_AWAKE, LAB, PORT, TESTING, Bench, Chrome, Raw, family, fresh, kind, processes, tool, url)
+from lib import (BUNDLE, CFT, CHROME, KEEP_AWAKE, LAB, PORT, ROOT, TESTING, Bench, Chrome, Raw, family, fresh, kind, processes, tool, url)
 
+
+
+def png(size, rgb):
+    chunk = lambda name, data: struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\0" + bytes(rgb) * size) * size)) + chunk(b"IEND", b""))
+
+
+ICON = base64.b64encode(png(192, (230, 25, 75))).decode()
 FRAME = {"left": 300, "top": 120, "width": 1000, "height": 700}
 
 
@@ -58,7 +71,9 @@ def occlusion(length="short"):
                 if length == "short":
                     sample("in front")
                 cover, _, _ = app_window(f"cover-{label}", url("s2"), [], left=280, top=100, width=1060, height=760)
+                tool("axfront", cover.pid)
                 time.sleep(3)
+                raw.note("stack", front_to_back=[{page.pid: "page", cover.pid: "cover"}[w["pid"]] for w in tool("windows", page.pid, cover.pid)])
                 if length == "long":
                     # Chrome slows hidden pages further after five minutes.
                     for minute in range(7):
@@ -66,6 +81,10 @@ def occlusion(length="short"):
                         time.sleep(38)
                     continue
                 sample("fully covered by another Chrome")
+                plain = subprocess.Popen([ROOT + "/build/dtool", "cover", "280", "100", "1060", "760", "16"])
+                time.sleep(2)
+                sample("fully covered by a plain opaque window")
+                plain.wait()
                 tool("hide", page.pid)
                 time.sleep(2)
                 sample("app hidden with Cmd+H's API")
@@ -104,7 +123,7 @@ def sites(brand="installed"):
                 fields:[...document.querySelectorAll('input:not([type=hidden])')].filter(e=>e.offsetParent).map(e=>e.type+':'+(e.name||e.id)),
                 buttons:[...document.querySelectorAll('button,[role=button]')].filter(e=>e.offsetParent).map(e=>e.innerText.trim()).filter(Boolean).slice(0,12),
                 text:document.body.innerText.replace(/\\s+/g,' ').slice(0,300)})""")
-            raw.note(name, windows=len(chrome.pages()), **seen)
+            raw.note(name, windows=len(chrome.pages()), frame=chrome.eval(session, "outerHeight-innerHeight"), **seen)
             chrome.shot(session, f"{raw.dir}/{name}.png")
         finally:
             chrome.stop()
@@ -125,22 +144,17 @@ def sites(brand="installed"):
 def media():
     raw = Raw("media")
     bench = Bench(raw)
-    attempt = "navigator.mediaDevices.%s.then(s=>s.getTracks().map(t=>[t.kind,t.label,t.readyState]),e=>e.name+': '+e.message)"
+    attempt = "navigator.mediaDevices.%s.then(s=>s.getTracks().map(t=>[t.kind,t.label,t.readyState,t.getSettings().width||0]),e=>e.name+': '+e.message)"
     try:
         for label, flags in (("real devices", ["--use-fake-ui-for-media-stream"]),
-                             ("fake devices", ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]),
-                             ("tab", ["--auto-select-tab-capture-source-by-title=S1"])):
+                             ("fake devices", ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"])):
             chrome, target, session = app_window("media", url("s1"), flags)
             try:
                 time.sleep(3)
-                if label != "tab":
-                    raw.note("gum", with_=label, devices=chrome.eval(session, "navigator.mediaDevices.enumerateDevices().then(d=>d.map(x=>x.kind+':'+x.label))"),
-                             audio_video=chrome.eval(session, attempt % "getUserMedia({audio:true,video:true})", gesture=True),
-                             audio=chrome.eval(session, attempt % "getUserMedia({audio:true})", gesture=True))
-                if label != "real devices":
-                    raw.note("display", with_=label, result=chrome.eval(session, attempt % "getDisplayMedia({video:true})", gesture=True, timeout=20))
-            except TimeoutError as error:
-                raw.note("timeout", with_=label, call=str(error))
+                raw.note("gum", with_=label, devices=chrome.eval(session, "navigator.mediaDevices.enumerateDevices().then(d=>d.map(x=>x.kind+':'+x.label))"),
+                         audio_video=chrome.eval(session, attempt % "getUserMedia({audio:true,video:true})", gesture=True),
+                         audio=chrome.eval(session, attempt % "getUserMedia({audio:true})", gesture=True))
+                raw.note("display", with_=label, result=chrome.eval(session, attempt % "getDisplayMedia({video:true})", gesture=True, timeout=20))
             finally:
                 chrome.stop()
         # What the person sees: Chrome's own prompt and picker inside an app window.
@@ -200,13 +214,14 @@ def typing():
         time.sleep(2)
         raw.note("panel", windows=[w["title"] for w in tool("axwindows", chrome.pid)])
         raw.screen("file-panel")
-        tool("key", 5, "cmd,shift", to=chrome.pid)
+        # The panel runs in a system process, so these need real events.
+        tool("key", 5, "cmd,shift", ours=[chrome.pid])
         time.sleep(1)
-        tool("text", note, to=chrome.pid)
+        tool("text", note, ours=[chrome.pid])
         time.sleep(1)
-        tool("key", 36, to=chrome.pid)
-        time.sleep(1)
-        tool("key", 36, to=chrome.pid)
+        tool("key", 36, ours=[chrome.pid])
+        time.sleep(1.5)
+        tool("key", 36, ours=[chrome.pid])
         time.sleep(1.5)
         raw.note("upload", files=chrome.eval(session, "[...f.files].map(x=>[x.name,x.size])"))
 
@@ -252,7 +267,7 @@ def windows():
                             chrome.call("Target.closeTarget", targetId=p["targetInfo"]["targetId"])
                         time.sleep(2)
                         raw.note("after-close", page_loaded=[e["service"] for e in bench.events("loaded", since=mark)], pages_left=len(chrome.pages()),
-                                 windows=len([w for w in tool("windows", chrome.pid) if w["on"] and w["layer"] == 0]))
+                                 windows=[w["b"] for w in tool("windows", chrome.pid) if w["layer"] == 0])
                         continue
                     time.sleep(2.5)
                     fresh_pages = [p for p in chrome.pages() if p["targetId"] not in known]
@@ -275,7 +290,6 @@ def routing():
     raw = Raw("routing")
     bench = Bench(raw)
     chromes = {}
-    bundle = "com.google.chrome.for.testing"
     try:
         for s in ("s1", "s2"):
             chromes[s] = app_window(f"route-{s}", url(s))[0]
@@ -285,14 +299,14 @@ def routing():
             c = chromes[front]
             tool("axfront", c.pid)
             time.sleep(1)
-            subprocess.run(["open", "-b", bundle, url("s5", f"?front={front}")])
+            subprocess.run(["open", "-b", BUNDLE, url("s5", f"?front={front}")])
             time.sleep(3)
             raw.note("link", front=front, went_to=[s for s, x in chromes.items() if any(f"front={front}" in p["url"] for p in x.pages())],
                      browsers=[p for p, (_, a) in processes().items() if "Google Chrome for Testing --user" in a or a.endswith("MacOS/Google Chrome for Testing")])
-        subprocess.run(["open", "-b", bundle])
+        subprocess.run(["open", "-b", BUNDLE])
         time.sleep(3)
         raw.note("dock-click", new_browsers=[p for p, (_, a) in processes().items() if a.endswith("MacOS/Google Chrome for Testing")], front=tool("front")[0])
-        raw.note("apps", list=tool("apps", bundle))
+        raw.note("apps", list=tool("apps", BUNDLE))
     finally:
         for c in chromes.values():
             c.stop()
@@ -379,7 +393,88 @@ def owners():
         bench.stop()
 
 
-PROBES = {f.__name__.replace("_", "-"): f for f in (occlusion, sites, media, typing, windows, routing, upgrade, update_notice, owners)}
+# --- installed web apps -----------------------------------------------------------------------
+
+# Chrome for Testing uses the Chromium folder, the installed Chrome the other one.
+SHIMS = os.path.expanduser("~/Applications")
+
+
+def listing():
+    """Everything in the two web app folders, by content."""
+    out = {}
+    for folder, _, files in [row for name in ("Chrome", "Chromium") for row in os.walk(f"{SHIMS}/{name} Apps.localized")]:
+        for name in files:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as file:
+                out[os.path.relpath(path, SHIMS)] = hashlib.sha256(file.read()).hexdigest()[:12]
+    return out
+
+
+def pwa(attribution=""):
+    """Install the mock pages as web apps. Each gets its own bundle: does that fix icons, notifications and badges?"""
+    raw = Raw("pwa" + (attribution and "-attribution"))
+    flags = ["--enable-features=AppShimNotificationAttribution"] if attribution else []  # off by default in 159
+    bench = Bench(raw)
+    before = listing()
+    raw.note("folder-before", files=before)
+    chrome = None
+    apps = {}
+    try:
+        for s in ("s1", "s2"):
+            if chrome is None:
+                chrome, target, session = app_window("pwa", url(s), flags)
+            else:
+                chrome.forward([f"--app={url(s)}"])
+                target = chrome.page(f"{s}.localhost")
+                session = chrome.attach(target)
+            chrome.call("Browser.setPermission", permission={"name": "notifications"}, setting="granted", origin=url(s)[:-1])
+            manifest = {"name": f"ProtoD {s.upper()}", "short_name": s.upper(), "id": url(s), "start_url": url(s), "scope": url(s), "display": "standalone",
+                        "icons": [{"src": "data:image/png;base64," + ICON, "sizes": "192x192", "type": "image/png"}]}
+            time.sleep(2)
+            chrome.eval(session, "document.head.append(Object.assign(document.createElement('link'),{rel:'manifest',href:'data:application/manifest+json,'+encodeURIComponent(%s)}));1" % json.dumps(json.dumps(manifest)))
+            time.sleep(1)
+            try:
+                chrome.call("PWA.install", session=session, timeout=40, manifestId=url(s))
+                chrome.call("PWA.changeAppUserSettings", manifestId=url(s), displayMode="standalone")
+                chrome.call("Target.closeTarget", targetId=target)
+                apps[s] = chrome.call("PWA.launch", manifestId=url(s), timeout=30)["targetId"]
+                raw.note("installed", service=s)
+            except (RuntimeError, TimeoutError) as error:
+                raw.note("install-failed", service=s, error=str(error))
+        time.sleep(4)
+        raw.note("folder-now", new=sorted({"/".join(f.split("/")[:2]) for f in listing().keys() - before.keys()}))
+        from run import answer_prompt, banners, center
+        for s in apps:
+            answer_prompt(raw, f"ProtoD {s.upper()}")
+        raw.note("cmd-tab", apps=tool("apps", BUNDLE))
+        raw.note("dock", items=tool("dock", "ProtoD"))
+        for s in apps:
+            sent = bench.post("/api/send", service=s, count=2)["sent"]
+            time.sleep(3)
+            raw.note("badge", service=s, os_app_state=chrome.call("PWA.getOsAppState", manifestId=url(s))["badgeCount"], dock=tool("dock", f"ProtoD {s.upper()}"),
+                     shown=len([e for e in bench.events("notification_shown") if e["service"] == s]))
+            raw.note("banner", service=s, found=banners(f"{s.upper()} #{sent[-1]['id']}"))
+            raw.screen(f"banner-{s}")
+        for s in apps:
+            raw.note("pressed", service=s, **tool("axpress", center(), f"{s.upper()} #2")[0])
+            time.sleep(2)
+            raw.note("after-press", front=tool("front")[0], clicked=[(e["service"], e["id"]) for e in bench.events("notification_clicked")])
+    finally:
+        for s in apps:
+            try:
+                chrome.call("PWA.uninstall", manifestId=url(s), timeout=30)
+            except (RuntimeError, TimeoutError) as error:
+                raw.note("uninstall-failed", service=s, error=str(error))
+        time.sleep(2)
+        if chrome:
+            chrome.stop()
+        bench.stop()
+        after = listing()
+        raw.note("folder-after", added=sorted(after.keys() - before.keys()), removed=sorted(before.keys() - after.keys()),
+                 changed=sorted(k for k in before.keys() & after.keys() if before[k] != after[k]))
+
+
+PROBES = {f.__name__.replace("_", "-"): f for f in (pwa, occlusion, sites, media, typing, windows, routing, upgrade, update_notice, owners)}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in PROBES:

@@ -8,6 +8,8 @@ final class Tile {
     var profile: String?
     var target: String?
     var session: String?
+    /// Address of the window this page just asked for. The new page target does not carry it yet.
+    var opening: String?
     var unread = 0
     /// Set between a loss and the next load, so the load is logged as a recovery.
     var lost = false
