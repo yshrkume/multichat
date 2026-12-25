@@ -13,10 +13,11 @@ from .probe import uptime_ns
 from .services import COLORS, PORT
 
 LAB = os.path.expanduser("~/multichat-lab")
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULTS = {
     "args": [], "env": {}, "config": None, "services": list(COLORS), "keys": None, "window": None, "roots": [],
     "detect": "band", "body": [0, 0, 0, 0], "messageDelayMs": 0, "keyDelivery": "pid", "bodySeconds": 1.5,
-    "startupSeconds": 60, "waitLoaded": True,
+    "startupSeconds": 60, "waitLoaded": True, "prepare": [],
 }
 REQUIRED = {"name", "app", "dataDir"}
 
@@ -50,7 +51,8 @@ class Target:
         self.urls = [f"http://{name}.localhost:{port}/?{query}" for name in self.services] if self.mock else []
         self.config = fields["config"]
         self.config_path = os.path.join(self.data, "bench-config.json")
-        self.args = [filled for arg in fields["args"] for filled in (self.urls if arg == "{urls}" else [self.fill(arg)])]
+        self.args = self.fill_all(fields["args"])
+        self.prepare = self.fill_all(fields["prepare"])
         self.env = {key: self.fill(value) for key, value in fields["env"].items()}
         if not any(self.data in text for text in [*self.args, *self.env.values()]):
             raise SystemExit(f"{path}: args or env must pass {{dataDir}} or {{config}}, or the app opens its real profile")
@@ -65,8 +67,15 @@ class Target:
     def fill(self, text):
         return text.replace("{dataDir}", self.data).replace("{config}", self.config_path)
 
+    def fill_all(self, arguments):
+        return [filled for text in arguments for filled in (self.urls if text == "{urls}" else [self.fill(text)])]
+
     def write_config(self):
         os.makedirs(self.data, exist_ok=True)
+        if self.prepare:
+            done = subprocess.run(self.prepare, cwd=REPO, capture_output=True, text=True)
+            if done.returncode:
+                raise Failed(f"prepare: {done.stderr.strip()[-300:]}")
         if self.config is None:
             return
         services = [{"id": name, "name": name.upper(), "url": url} for name, url in zip(self.services, self.urls)]

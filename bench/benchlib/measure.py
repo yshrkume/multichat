@@ -8,8 +8,9 @@ import subprocess
 import time
 from datetime import datetime
 
-from . import screen
+from . import screen, windows
 from .errors import Failed
+from .load import LIMIT, Load, peaks
 from .membership import descendants, identity
 from .probe import Probe, uptime_ns
 from .services import COLORS
@@ -49,6 +50,7 @@ class Run:
         self.recorder = recorder
         self.mock = mock
         self.app = App(probe, target)
+        self.load = Load()
         self.display = probe.call("display")
         self.region = None
         # Keys sent the "system" way reset the idle timer too, so remember when that was.
@@ -62,6 +64,7 @@ class Run:
                 raise Failed(f"session is not usable: {name}={state[name]}")
         if time.monotonic() - state["user_idle_s"] > self.last_input + 0.1:
             raise UserActive("someone used the keyboard or mouse")
+        self.load.sample()
 
     def watch(self, region, keep):
         self.region = region
@@ -78,7 +81,8 @@ class Run:
 
     def launch(self):
         """From `open` to the first frame that shows the first service."""
-        self.watch([0, 0, self.display["width"], self.display["height"]], 60 * self.target.startup_seconds)
+        windows.check_clear([w for w in self.probe.call("windows") if w["layer"] > 0], self.target.window or self.whole_display())
+        self.watch(self.whole_display(), 60 * self.target.startup_seconds)
         time.sleep(0.3)
         frames = self.probe.call("frames", since=0)["frames"]
         if frames and frames[-1]["band"]:
@@ -115,12 +119,17 @@ class Run:
 
     # Windows and keys
 
+    def whole_display(self):
+        return [0, 0, self.display["width"], self.display["height"]]
+
+    def pids(self):
+        return {p["pid"] for p in self.app.members()}
+
     def window_rect(self):
-        pids = {p["pid"] for p in self.app.members()}
-        windows = [w["rect"] for w in self.probe.call("windows") if w["pid"] in pids]
-        if not windows:
-            raise Failed("the app has no window on screen")
-        return max(windows, key=lambda rect: rect[2] * rect[3])
+        return windows.main_window(self.probe.call("windows"), self.pids())["rect"]
+
+    def check_view(self):
+        windows.check_view(self.probe.call("windows"), self.pids())
 
     def body_rect(self, window):
         top, left, right, bottom = self.target.body
@@ -129,16 +138,14 @@ class Run:
 
     def bring_to_front(self):
         for _ in range(20):
-            windows = self.probe.call("windows")
-            if windows and windows[0]["pid"] in {p["pid"] for p in self.app.members()}:
-                return
+            with contextlib.suppress(Failed):
+                return self.check_view()
             self.probe.call("activate", pid=self.app.main["pid"])
             time.sleep(0.1)
-        raise Failed("the app does not come to the front")
+        self.check_view()
 
     def watch_window(self):
         self.probe.call("unwatch")
-        self.bring_to_front()
         if self.target.window:
             self.probe.call("place", pid=self.app.main["pid"], rect=self.target.window)
             time.sleep(0.5)
@@ -158,9 +165,17 @@ class Run:
     # Switching
 
     def switch(self, index, timeout=SWITCH_TIMEOUT):
-        """Press one shortcut and time the service it shows. Returns every way of reading the same frames."""
+        """Press one shortcut and time the service it shows, with nothing over the window before or after."""
         self.check_session()
         self.bring_to_front()
+        try:
+            return self.timed_switch(index, timeout)
+        finally:
+            # A covered window is the better reason, so it replaces whatever the switch raised.
+            self.check_view()
+
+    def timed_switch(self, index, timeout):
+        """Returns every way of reading the same frames."""
         time.sleep(random.uniform(0, 1 / 60))
         since = self.press(index)
         if self.target.detect == "body":
@@ -223,16 +238,17 @@ class Run:
     def pause(self, seconds):
         for _ in range(int(seconds)):
             self.check_session()
+            self.check_view()
             time.sleep(1)
 
     def idle_cpu(self, seconds):
         """CPU time of every member over the wait, as a percentage of one core."""
         first, last = {}, {}
-        others = machine_cpu_times()
         start = uptime_ns()
         gone = set()
         while True:
             self.check_session()
+            self.check_view()
             members = self.app.members()
             unreadable = [p["path"] for p in members if p["cpu_ns"] is None]
             if unreadable:
@@ -248,11 +264,7 @@ class Run:
                 break
             time.sleep(min(1, seconds - elapsed + 0.01))
         busy = sum(last[key] - first[key] for key in last) / 1e9
-        after = machine_cpu_times()
-        pids = {pid for pid, _ in last}
-        top = sorted(((100 * (after[key] - others.get(key, after[key])) / elapsed, key[1]) for key in after if key[0] not in pids), reverse=True)
-        self.recorder.write("idle_cpu_percent", value=round(100 * busy / elapsed, 2), seconds=round(elapsed, 1), exited=len(gone),
-                            others=[{"name": name, "percent": round(percent, 1)} for percent, name in top[:5]])
+        self.recorder.write("idle_cpu_percent", value=round(100 * busy / elapsed, 2), seconds=round(elapsed, 1), exited=len(gone))
 
     def memory(self):
         """Sum of physical footprints, checked against /usr/bin/footprint."""
@@ -265,6 +277,7 @@ class Run:
                 if attempt == 2:
                     raise
                 time.sleep(1)
+        self.check_view()
         if self.mock:
             row["pages"] = sum(len(s["clients"]) for s in self.mock.state().values())
         self.recorder.write("memory_mib", **row)
@@ -293,11 +306,13 @@ class Run:
         sent = []
         for number in range(count):
             self.check_session()
+            self.check_view()
             name = self.target.services[number % len(self.target.services)]
             message = self.mock.request(f"/api/send?service={name}")["sent"][0]
             sent.append(message)
             time.sleep(1)
         time.sleep(2)
+        self.check_view()
         log = system_notifications(self.target.bundle_id, self.mock.port, begin)
         events = self.events("notification")
         latencies, missing, repeated = [], 0, 0
@@ -321,17 +336,6 @@ class Run:
 
 def elapsed_ms(message, times):
     return round(times[0] - message["t"], 1) if times else None
-
-
-def machine_cpu_times():
-    """CPU seconds of every process, including root's, which rusage hides. ps is setuid root."""
-    times = {}
-    for line in subprocess.check_output(["ps", "-Axo", "pid=,time=,comm="], text=True, errors="replace").splitlines():
-        pid, clock, path = line.split(None, 2)
-        minutes, seconds = clock.rsplit(":", 1)
-        hours, _, minutes = minutes.rpartition(":")
-        times[int(pid), os.path.basename(path)] = int(hours or 0) * 3600 + int(minutes) * 60 + float(seconds)
-    return times
 
 
 def footprint_tool(pids):
@@ -378,7 +382,13 @@ def measure(probe, target, recorder, mock, options):
             mock.request(f"/api/delay?service=all&ws_ms={target.message_delay_ms}")
         value = round(run.launch(), 1)
         started = [e["t"] - run.app.launched_wall * 1000 for e in run.events("launched")]
-        recorder.write("startup_ms", value=value, until_app_code_ms=round(started[0], 1) if started else None)
+        # The window can be drawn a moment before macOS moves it to the front.
+        time.sleep(0.5)
+        try:
+            run.check_view()
+            recorder.write("startup_ms", value=value, until_app_code_ms=round(started[0], 1) if started else None)
+        except Failed as error:
+            recorder.write("startup_ms", error=str(error))
         pending.pop(0)
         run.wait_loaded()
         if mock:
@@ -386,6 +396,7 @@ def measure(probe, target, recorder, mock, options):
                                             for row in mock.rows("loaded")])
         while pending:
             try:
+                run.bring_to_front()
                 steps[pending[0]]()
             except UserActive:
                 raise
@@ -398,9 +409,12 @@ def measure(probe, target, recorder, mock, options):
     finally:
         with contextlib.suppress(Failed):
             probe.call("unwatch")
+        run.load.sample(now=True)
+        busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
+        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], load=os.getloadavg())
         # A new probe, because a dead one is among the reasons to be here.
         with Probe() as run.app.probe:
-            recorder.write("quit", killed=run.app.quit(), load=os.getloadavg())
+            recorder.write("quit", killed=run.app.quit())
 
 
 def wanted(options):

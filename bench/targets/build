@@ -3,6 +3,7 @@
 #
 #   usage: bench/targets/build minwk|electron [output-dir]
 #
+# minwk also builds disturb, which gets in the way of a measurement on purpose.
 # electron needs the official zip in <output-dir>/dl next to its SHASUMS256.txt.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -15,6 +16,7 @@ case "${1:-}" in
     rm -rf "$APP"
     mkdir -p "$APP/Contents/MacOS"
     xcrun swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/MinWK" "$HERE/minwk/main.swift"
+    xcrun swiftc -O -swift-version 5 -o "$OUT/disturb" "$HERE/disturb/main.swift"
     cat >"$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -57,7 +59,7 @@ EOF
     codesign --force --deep --sign - "$APP" 2>/dev/null
     ;;
   *)
-    sed -n '2,6s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,7s/^# \{0,1\}//p' "$0" >&2
     exit 2
     ;;
 esac

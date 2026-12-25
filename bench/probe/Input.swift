@@ -40,13 +40,15 @@ private func frame(of window: [String: Any]) -> CGRect {
   CGRect(dictionaryRepresentation: window[kCGWindowBounds as String] as! CFDictionary) ?? .zero
 }
 
-/// On-screen windows front to back. Titles are left out because they can quote messages.
-func onScreenWindows(of pid: pid_t?) -> [[String: Any]] {
+/// On-screen windows of every layer, front to back. Titles are left out because they can quote messages.
+func onScreenWindows() -> [[String: Any]] {
   windowList().compactMap { window in
-    let owner = window[kCGWindowOwnerPID as String] as! pid_t
-    guard pid == nil || owner == pid, window[kCGWindowLayer as String] as? Int == 0 else { return nil }
+    guard window[kCGWindowAlpha as String] as? Double != 0 else { return nil }
     let rect = frame(of: window)
-    return ["pid": owner, "rect": [rect.minX, rect.minY, rect.width, rect.height].map(Int.init)]
+    return [
+      "pid": window[kCGWindowOwnerPID as String]!, "owner": window[kCGWindowOwnerName as String] ?? "?",
+      "layer": window[kCGWindowLayer as String]!, "rect": [rect.minX, rect.minY, rect.width, rect.height].map(Int.init),
+    ]
   }
 }
 

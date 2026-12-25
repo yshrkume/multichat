@@ -50,9 +50,9 @@ def run(options):
     build()
     out = options.out or new_folder()
     for target in targets:
-        recorder = Recorder(os.path.join(out, "records.jsonl"), target=target.name, round=options.round)
+        recorder = Recorder(os.path.join(out, "records.jsonl"), target=target.name, round=options.round, attempt=options.attempt)
         describe(target, recorder)
-        log = os.path.join(out, f"serve-{target.name}-{options.round}.jsonl")
+        log = os.path.join(out, f"serve-{target.name}-{options.round}-{options.attempt}.jsonl")
         try:
             mock = Mock(options.port, log) if target.mock else nullcontext()
             with Probe() as probe, mock as services:
@@ -69,15 +69,20 @@ def compare(options):
     # Each turn of the machine lock can mean a long wait, so take as many runs into one as fit in its 10 minutes.
     seconds = 40 + options.switches * 0.75 + options.settle + options.idle + options.notifications * 1.2
     together = max(1, int(560 // seconds))
-    for number in range(options.rounds):
-        # Rotate, so that no app always runs first or right after the same neighbour.
-        shift = number % len(options.targets)
-        order = options.targets[shift:] + options.targets[:shift]
-        for start in range(0, len(order), together):
-            batch = order[start:start + together]
-            subprocess.run([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number), *passed], check=True)
+    records = os.path.join(out, "records.jsonl")
+    names = {path: Target(path, options.port, options.query).name for path in options.targets}
+    # Rotate, so that no app always runs first or right after the same neighbour.
+    rounds = {number: options.targets[number % len(names):] + options.targets[:number % len(names)] for number in range(options.rounds)}
+    for attempt in range(1 + options.retries):
+        for number, order in rounds.items():
+            for start in range(0, len(order), together):
+                batch = order[start:start + together]
+                subprocess.run([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number),
+                                "--attempt", str(attempt), *passed], check=True)
+        noisy = report.noisy_runs(report.load(records))
+        rounds = {number: [path for path in order if (names[path], number, attempt) in noisy] for number, order in rounds.items()}
     print(out)
-    print(report.markdown(report.load(os.path.join(out, "records.jsonl"))))
+    print(report.markdown(report.load(records)))
 
 
 def show_report(options):
@@ -142,10 +147,12 @@ def main():
     one = commands.add_parser("run", parents=[settings])
     one.add_argument("targets", nargs="+")
     one.add_argument("--round", type=int, default=0)
+    one.add_argument("--attempt", type=int, default=0)
     one.set_defaults(call=run)
     many = commands.add_parser("compare", parents=[settings])
     many.add_argument("targets", nargs="+")
     many.add_argument("--rounds", type=int, default=5)
+    many.add_argument("--retries", type=int, default=2, help="times to repeat a run during which another process kept a core busy")
     many.set_defaults(call=compare)
     again = commands.add_parser("report")
     again.add_argument("folder")

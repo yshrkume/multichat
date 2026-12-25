@@ -1,7 +1,8 @@
 import unittest
 
-from benchlib import report, screen
+from benchlib import report, screen, windows
 from benchlib.errors import Failed
+from benchlib.load import peaks
 from benchlib.membership import members
 from benchlib.stats import percentile
 
@@ -82,6 +83,58 @@ class SwitchTest(unittest.TestCase):
                 screen.switch_by_body(report, 0)
 
 
+def window(pid, rect=(60, 60, 1280, 828), layer=0, owner=None):
+    return {"pid": pid, "owner": owner or f"app{pid}", "layer": layer, "rect": list(rect)}
+
+
+class ViewTest(unittest.TestCase):
+    SYSTEM = [window(1, (0, 0, 1920, 30), 24, "Window Server"), window(2, (0, 0, 1920, 1080), 21, "Notification Center"),
+              window(3, (0, 0, 1920, 1080), 20, "Dock")]
+
+    def test_a_window_with_only_the_system_and_other_apps_behind_it(self):
+        windows.check_view([*self.SYSTEM, window(100), window(200)], {100})
+
+    def test_what_hides_the_window(self):
+        cases = {
+            "another app in front": [window(200), window(100)],
+            "another app in front, beside it": [window(200, (1500, 60, 300, 300)), window(100)],
+            "a system dialog": [window(300, (859, 217, 260, 318), 8, "UserNotificationCenter"), window(100)],
+            "the sharing picker": [window(400, (0, 500, 1920, 80), 499, "Control Center"), window(100)],
+            "the app's own dialog": [window(100, (400, 300, 400, 200)), window(100)],
+            "no window at all": [window(200)],
+        }
+        for name, found in cases.items():
+            with self.subTest(name), self.assertRaises(Failed):
+                windows.check_view([*self.SYSTEM, *found], {100})
+
+    def test_a_floating_window_elsewhere_hides_nothing(self):
+        windows.check_view([window(300, (0, 0, 144, 58), 101), window(100), window(200)], {100})
+
+    def test_the_place_for_the_window_before_the_launch(self):
+        windows.check_clear(self.SYSTEM, [0, 0, 1920, 1080])
+        with self.assertRaisesRegex(Failed, r"UserNotificationCenter \(layer 8\)"):
+            windows.check_clear([*self.SYSTEM, window(300, (859, 217, 260, 318), 8, "UserNotificationCenter")], [60, 60, 1280, 828])
+
+
+class LoadTest(unittest.TestCase):
+    def percents(self, *samples, excluded=()):
+        return {p["name"]: p["percent"] for p in peaks(list(samples), excluded)}
+
+    def test_highest_window_counts_not_the_average(self):
+        found = self.percents((0, {(1, "a"): 100}), (10, {(1, "a"): 100}), (20, {(1, "a"): 109}), (30, {(1, "a"): 109}))
+        self.assertEqual(found, {"a": 90})
+
+    def test_a_process_that_starts_during_the_run_counts_from_zero(self):
+        self.assertEqual(self.percents((0, {}), (10, {(2, "b"): 6}), excluded=()), {"b": 60})
+
+    def test_the_app_itself_is_left_out(self):
+        self.assertEqual(self.percents((0, {}), (10, {(1, "app"): 10, (2, "b"): 1}), excluded={1}), {"b": 10})
+
+    def test_a_short_last_window_is_lengthened(self):
+        found = self.percents((0, {(1, "a"): 0}), (10, {(1, "a"): 0}), (11, {(1, "a"): 1}))
+        self.assertEqual(found, {"a": 9.1})
+
+
 class ReportTest(unittest.TestCase):
     def rows(self, metric, *rows):
         return [{"target": "a", "round": 0, "metric": metric, **row} for row in rows]
@@ -98,6 +151,22 @@ class ReportTest(unittest.TestCase):
             + self.rows("switch_ms", {"p50": None, "p95": None, "failures": 3})
         self.assertIn("値なし（失敗 1/1）", self.line(rows, "合計"))
         self.assertIn("値なし（3 回、失敗 3）", self.line(rows, "切替 (ms) p95"))
+
+    def attempt(self, number, attempt, value, *noisy):
+        noisy = [{"name": name, "percent": percent} for name, percent in noisy]
+        return [{"target": "a", "round": number, "attempt": attempt, "metric": "memory_mib", "value": value},
+                {"target": "a", "round": number, "attempt": attempt, "metric": "load", "noisy": noisy}]
+
+    def test_a_noisy_run_is_replaced_by_its_repeat(self):
+        rows = self.attempt(0, 0, 100.0) + self.attempt(1, 0, 900.0, ("mysqld", 99.4)) + self.attempt(1, 1, 200.0)
+        self.assertIn("150（100–200、2 回）", self.line(rows, "合計"))
+        self.assertIn("1（mysqld 99%）", self.line(rows, "負荷で外した回"))
+
+    def test_a_round_that_stays_noisy_leaves_no_numbers(self):
+        rows = self.attempt(0, 0, 100.0) + self.attempt(1, 0, 900.0, ("mysqld", 99.4)) + self.attempt(1, 1, 800.0, ("node", 60.0), ("mysqld", 70.0))
+        self.assertEqual(self.line(rows, "合計"), "| 合計 footprint (MiB) | 負荷が高く測れない |")
+        self.assertIn("負荷が高く測れない", self.line(rows, "切替 (ms) p95"))
+        self.assertIn("2（mysqld 99%、node 60%）", self.line(rows, "負荷で外した回"))
 
     def test_what_was_not_measured_says_so(self):
         self.assertIn("未検証", self.line(self.rows("memory_mib", {"value": 1.0}), "起動"))

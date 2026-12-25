@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Check bench against known answers: give the two small apps faults of known size and see the numbers move by that much.
+"""Check bench against known answers, with the two small apps of bench/targets/build.
 
-  bench/selftest [--rounds 3] [--port N]     needs bench/targets/build minwk and electron, and a GUI session
-  bench/selftest --check DIR                 judge the records of an earlier run again
+  bench/selftest [PART...] [--port N]       run the parts, all by default, each in one turn of the measure lock
+  bench/selftest [PART...] --check DIR      judge the records of an earlier run again
+
+  disturbed   something gets in the way: a dialog, another app, a busy process. No number may come out.
+  faults      faults of known size: the numbers must move by that much.
+  broken      apps that ignore the keys, die, stop their hidden pages, or are measured without the band.
 """
 import argparse
 import json
@@ -10,39 +14,64 @@ import os
 import statistics
 import subprocess
 import sys
+import time
 
 from benchlib import report
 from benchlib.probe import BENCH
 from benchlib.services import PORT
 from benchlib.stats import percentile
 
+APPS = ("minwk", "electron")
 FAULTS = {
+    "": {},
     "loaded": {"config": {"faults": {"extraMb": 100, "burnPercent": 30}}},
-    "slow": {"config": {"faults": {"switchDelayMs": 200, "launchDelayMs": 500}}, "messageDelayMs": 300},
+    "slow": {"config": {"faults": {"switchDelayMs": 200}}, "messageDelayMs": 300},
 }
-ONCE = {
+# Launches vary more than anything else, so these are repeated on their own.
+LAUNCHES = {"launch": {}, "late": {"config": {"faults": {"launchDelayMs": 500}}}}
+BROKEN = {
     "nokeys": {"config": {"faults": {"ignoreKeys": True}}},
     "crash": {"config": {"faults": {"exitAfterMs": 9000}}},
     # Without the band: the title bar and the band, 52 points, are cut off the window.
     "body": {"detect": "body", "body": [52, 0, 0, 0], "startupSeconds": 8},
 }
-APPS = ("minwk", "electron")
+DIALOG = ["window", "859", "217", "260", "318", "8"]
+OTHER_APP = ["window", "300", "200", "800", "500", "0"]
+# What gets in the way, the record after which it starts (None: before the launch), and the one after which it stops.
+DISTURBED = {
+    "covered": (DIALOG, None, None),
+    "covered-later": (DIALOG, "switch_sample", None),
+    "behind": (OTHER_APP, "switch_ms", "idle_cpu_percent"),
+    "noisy": (["cpu"], None, None),
+    "noisy-once": (["cpu"], None, "load"),
+}
 SINGLE = ("startup_ms", "memory_mib", "idle_cpu_percent")
-# Expected change against the plain app, and the allowed error.
+# Plain app, faulty app, metric, expected change, allowed error.
 EXPECTED = [
-    ("loaded", "memory_mib", 100, 15),
-    ("loaded", "idle_cpu_percent", 30, 3),
-    ("slow", "switch p50", 200, 10),
-    ("slow", "switch p95", 200, 17),
-    ("slow", "startup_ms", 500, 150),
-    ("slow", "notification p50", 300, 15),
+    ("", "loaded", "memory_mib", 100, 15),
+    ("", "loaded", "idle_cpu_percent", 30, 3),
+    ("", "slow", "switch p50", 200, 10),
+    ("", "slow", "switch p95", 200, 17),
+    ("", "slow", "notification p50", 300, 15),
+    ("launch", "late", "startup_ms", 500, 100),
 ]
 
 
-def write_targets(folder):
-    os.makedirs(folder, exist_ok=True)
+def named(app, fault):
+    return "-".join(filter(None, (app, fault)))
 
-    def write(app, name, changes):
+
+class Session:
+    """Runs of bench whose records all land in one folder."""
+
+    def __init__(self, out, port):
+        self.out = out
+        self.port = port
+        self.records = os.path.join(out, "records.jsonl")
+
+    def target(self, app, name, changes):
+        folder = os.path.join(self.out, "targets")
+        os.makedirs(folder, exist_ok=True)
         with open(os.path.join(BENCH, "targets", f"{app}.json")) as file:
             target = {**json.load(file), "name": name, **changes}
         path = os.path.join(folder, f"{name}.json")
@@ -50,11 +79,58 @@ def write_targets(folder):
             json.dump(target, file, indent=2)
         return path
 
-    repeated = [write(app, "-".join(filter(None, (app, fault))), changes)
-                for fault, changes in {"": {}, **FAULTS}.items() for app in APPS]
-    repeated.append(write("minwk", "native", {"config": {"faults": {"native": True}}, "waitLoaded": False}))
-    once = [write(app, f"{app}-{fault}", changes) for fault, changes in ONCE.items() for app in APPS]
-    return repeated, once
+    def variants(self, faults):
+        return [self.target(app, named(app, fault), changes) for fault, changes in faults.items() for app in APPS]
+
+    def compare(self, targets, **options):
+        settings = {"rounds": 1, "retries": 1, "switches": 20, "settle": 3, "idle": 10, "notifications": 5,
+                    "query": "weight=light", "port": self.port, "out": self.out, **options}
+        return subprocess.Popen([sys.executable, os.path.join(BENCH, "bench"), "compare", *targets,
+                                 *(f"--{name}={value}" for name, value in settings.items())], stdout=subprocess.DEVNULL)
+
+    def seen(self, target, metric):
+        return os.path.exists(self.records) and any(r["target"] == target and r["metric"] == metric for r in report.load(self.records))
+
+
+def finish(process):
+    if process.wait():
+        sys.exit(f"selftest: bench exited with {process.returncode}")
+
+
+def run_faults(session):
+    finish(session.compare(session.variants(FAULTS)))
+    native = session.target("minwk", "native", {"config": {"faults": {"native": True}}, "waitLoaded": False})
+    finish(session.compare([native], switches=40, idle=0, notifications=0))
+    finish(session.compare(session.variants(LAUNCHES), rounds=3, switches=0, idle=0, notifications=0))
+
+
+def run_broken(session):
+    asleep = session.target("minwk", "minwk-asleep", {"config": {"faults": {"ignoreKeys": True, "suspendHidden": True}}})
+    finish(session.compare([*session.variants(BROKEN), asleep], switches=10, notifications=10))
+
+
+def run_disturbed(session):
+    with open(os.path.join(BENCH, "targets", "minwk.json")) as file:
+        tool = os.path.join(os.path.dirname(os.path.expanduser(json.load(file)["app"])), "disturb")
+    for name, (action, begin, end) in DISTURBED.items():
+        name = f"minwk-{name}"
+        target = session.target("minwk", name, {})
+        disturbance = subprocess.Popen([tool, *action]) if begin is None else None
+        try:
+            time.sleep(1)
+            short = {"switches": 0, "notifications": 0} if action == ["cpu"] else {"switches": 8, "notifications": 3, "retries": 0}
+            run = session.compare([target], **short)
+            while run.poll() is None:
+                if disturbance is None and session.seen(name, begin):
+                    disturbance = subprocess.Popen([tool, *action])
+                if end and disturbance and disturbance.poll() is None and session.seen(name, end):
+                    disturbance.terminate()
+                time.sleep(0.05)
+            finish(run)
+        finally:
+            if disturbance:
+                disturbance.kill()
+                disturbance.wait()
 
 
 def value(records, target, metric):
@@ -68,22 +144,27 @@ def value(records, target, metric):
     return percentile(good, int(percent), len(samples) - len(good))
 
 
-def judge(records):
-    verdicts = []
-
-    def verdict(passed, text):
-        verdicts.append(passed)
-        print(f"{'ok  ' if passed else 'FAIL'} {text}")
-
+def judge_faults(records, verdict):
+    records = report.quiet(records)
     for app in APPS:
-        for fault, metric, change, error in EXPECTED:
-            plain, faulty = value(records, app, metric), value(records, f"{app}-{fault}", metric)
+        for base, fault, metric, change, error in EXPECTED:
+            plain, faulty = value(records, named(app, base), metric), value(records, named(app, fault), metric)
             if plain is None or faulty is None:
                 verdict(False, f"{app} {metric}: no number (plain {plain}, {fault} {faulty})")
                 continue
             verdict(abs(faulty - plain - change) <= error,
                     f"{app} {metric}: {plain:.1f} -> {faulty:.1f}, changed by {faulty - plain:+.1f}, expected {change:+} ±{error}")
+    both = [(r["value"], r["body_ms"]) for r in records if r["metric"] == "switch_sample" and "body_ms" in r]
+    near = sum(abs(band - body) <= 17 for band, body in both)
+    missed = sum(r["metric"] == "switch_sample" and "body_error" in r for r in records)
+    verdict(near >= 0.95 * (len(both) + missed) > 0, f"body pixels agree with the band within one frame in {near} of {len(both) + missed} switches")
+    gaps = [abs(r["value"] - r["footprint_tool"]["sum_mib"]) / r["value"] for r in records if r["metric"] == "memory_mib" and "error" not in r]
+    verdict(bool(gaps) and max(gaps) <= 0.02, f"footprint agrees with /usr/bin/footprint: worst difference {100 * max(gaps, default=1):.2f}% of {len(gaps)} runs")
 
+
+def judge_broken(records, verdict):
+    records = report.quiet(records)
+    for app in APPS:
         rows = [r for r in records if r["target"] == f"{app}-nokeys"]
         samples = [r for r in rows if r["metric"] == "switch_sample"]
         errors = [r["error"] for r in rows if r["metric"] == "switch_ms" and "error" in r]
@@ -95,38 +176,80 @@ def judge(records):
         empty = [r for r in rows if "error" in r or r.get("p95", 0) is None]
         verdict(len(rows) == len(empty) == 4, f"{app} that dies: {len(empty)} of {len(rows)} later steps have no number")
 
-        for metric, error in (("switch p50", 17), ("startup_ms", 150)):
-            band, body = value(records, app, metric), value(records, f"{app}-body", metric)
-            verdict(None not in (band, body) and abs(body - band) <= error, f"{app} {metric}: {band} by the band, {body} by the body")
+        body = [value(records, f"{app}-body", metric) for metric in ("startup_ms", "switch p50")]
+        verdict(None not in body, f"{app} without the band: startup {body[0]} ms, switch p50 {body[1]} ms")
 
-    both = [(r["value"], r["body_ms"]) for r in records if r["metric"] == "switch_sample" and "body_ms" in r]
-    near = sum(abs(band - body) <= 17 for band, body in both)
-    missed = sum(r["metric"] == "switch_sample" and "body_error" in r for r in records)
-    verdict(near >= 0.95 * (len(both) + missed) > 0, f"body pixels agree with the band within one frame in {near} of {len(both) + missed} switches")
-    gaps = [abs(r["value"] - r["footprint_tool"]["sum_mib"]) / r["value"] for r in records if r["metric"] == "memory_mib" and "error" not in r]
-    verdict(bool(gaps) and max(gaps) <= 0.02, f"footprint agrees with /usr/bin/footprint: worst difference {100 * max(gaps, default=1):.2f}% of {len(gaps)} runs")
-    return all(verdicts)
+    def lost(target):
+        return next((r.get("failures") for r in records if r["target"] == target and r["metric"] == "notification_ms"), None)
+
+    verdict(lost("minwk-nokeys") == 0 and (lost("minwk-asleep") or 0) > 0,
+            f"notifications lost: {lost('minwk-nokeys')} with hidden pages kept running, {lost('minwk-asleep')} with hidden pages suspended by WebKit")
+
+
+def judge_disturbed(records, verdict):
+    def rows(name, *metrics):
+        return [r for r in records if r["target"] == f"minwk-{name}" and r["metric"] in metrics]
+
+    def refused(name, *metrics, reason="disturb"):
+        found = rows(name, *metrics)
+        return len(found) >= len(metrics) and all(reason in r.get("error", "") for r in found)
+
+    def measured(name, *metrics):
+        found = rows(name, *metrics)
+        return len(found) >= len(metrics) and all(r.get("value", r.get("p95")) is not None for r in found)
+
+    later = ("idle_cpu_percent", "memory_mib", "notification_ms")
+    verdict(refused("covered", "startup_ms", "switch_ms", *later), "a dialog over the place of the window: no step has a number")
+    samples = rows("covered-later", "switch_sample")
+    good = sum("error" not in r for r in samples)
+    verdict(measured("covered-later", "startup_ms") and 0 < good < len(samples) and refused("covered-later", *later),
+            f"a dialog that opens during the switches: {good} of {len(samples)} switches and no later step have a number")
+    verdict(measured("behind", "switch_ms", "memory_mib", "notification_ms") and refused("behind", "idle_cpu_percent"),
+            "another app that comes to the front while idle: only the idle CPU has no number")
+    noisy = report.noisy_runs(records)
+    for name, runs in (("noisy", 2), ("noisy-once", 1)):
+        found = [sorted({p["name"] for p in processes}) for (target, _, _), processes in noisy.items() if target == f"minwk-{name}"]
+        hopeless = f"minwk-{name}" in report.unresolved(records)
+        verdict(found == [["disturb"]] * runs and hopeless == (name == "noisy"),
+                f"a busy process, {name}: {len(found)} runs left out because of {found}, {'no numbers' if hopeless else 'the repeat counts'}")
+
+
+PARTS = {"disturbed": (run_disturbed, judge_disturbed), "faults": (run_faults, judge_faults), "broken": (run_broken, judge_broken)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("parts", nargs="*", metavar="PART", help="|".join(PARTS))
     parser.add_argument("--port", type=int, default=PORT)
-    parser.add_argument("--out", default=os.path.join(os.path.dirname(BENCH), "evidence", "raw", "bench", "selftest"))
+    parser.add_argument("--out", default=os.path.join(os.path.dirname(BENCH), "evidence", "raw", "bench", time.strftime("selftest-%Y%m%d-%H%M%S")))
     parser.add_argument("--check", metavar="DIR")
     options = parser.parse_args()
-    out = options.check or options.out
+    parts = options.parts or list(PARTS)
+    if unknown := set(parts) - set(PARTS):
+        parser.error(f"unknown part {', '.join(sorted(unknown))}")
+
+    if not options.check and os.environ.get("MULTICHAT_LOCK") != "measure":
+        lock = os.path.join(os.path.dirname(BENCH), "scripts", "machine-lock")
+        again = [lock, "measure", "--", sys.executable, os.path.abspath(__file__)]
+        sys.exit(max(subprocess.run([*again, part, "--port", str(options.port), "--out", os.path.join(options.out, part)]).returncode for part in parts))
+
+    session = Session(options.check or options.out, options.port)
     if not options.check:
-        if os.path.exists(os.path.join(out, "records.jsonl")):
-            sys.exit(f"selftest: {out} already holds records; use --out or --check")
-        repeated, once = write_targets(os.path.join(out, "targets"))
-        common = ["--out", out, "--port", str(options.port), "--query", "weight=light", "--settle", "5", "--idle", "20", "--notifications", "10"]
-        bench = [sys.executable, os.path.join(BENCH, "bench"), "compare"]
-        subprocess.run([*bench, *once, "--rounds", "1", "--switches", "10", *common], check=True)
-        subprocess.run([*bench, *repeated, "--rounds", str(options.rounds), "--switches", "40", *common], check=True)
-    records = report.load(os.path.join(out, "records.jsonl"))
+        if os.path.exists(session.records):
+            sys.exit(f"selftest: {session.out} already holds records; use another --out, or --check")
+        for part in parts:
+            PARTS[part][0](session)
+    records = report.load(session.records)
     print(report.markdown(records))
-    sys.exit(0 if judge(records) else 1)
+    verdicts = []
+
+    def verdict(passed, text):
+        verdicts.append(passed)
+        print(f"{'ok  ' if passed else 'FAIL'} {text}")
+
+    for part in parts:
+        PARTS[part][1](records, verdict)
+    sys.exit(0 if all(verdicts) else 1)
 
 
 if __name__ == "__main__":

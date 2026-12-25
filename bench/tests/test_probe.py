@@ -2,9 +2,11 @@
 import os
 import subprocess
 import sys
+import time
 import unittest
 
 from benchlib.errors import Failed
+from benchlib.load import LIMIT, cpu_seconds, peaks
 from benchlib.measure import MIB, footprint_tool
 from benchlib.membership import members
 from benchlib.probe import Probe
@@ -59,6 +61,22 @@ class ProbeTest(unittest.TestCase):
         for _ in range(2):
             with self.assertRaises(Failed):
                 self.probe.call("processes")
+
+
+class LoadTest(unittest.TestCase):
+    def test_a_busy_process_is_found_and_an_idle_one_is_not(self):
+        started = [subprocess.Popen([sys.executable, "-c", code]) for code in ("while True: pass", "import time; time.sleep(60)")]
+        for child in started:
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+        samples = []
+        for _ in range(2):
+            samples.append((time.monotonic(), cpu_seconds()))
+            time.sleep(2)
+        percents = {p["pid"]: p["percent"] for p in peaks(samples, window=1)}
+        busy, idle = (percents[child.pid] for child in started)
+        self.assertGreater(busy, LIMIT)
+        self.assertLess(idle, 10)
 
 
 if __name__ == "__main__":

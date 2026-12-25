@@ -6,6 +6,7 @@
 //   launchDelayMs  wait before the window opens
 //   exitAfterMs    die this long after the launch, by SIGKILL so that no crash dialog opens
 //   ignoreKeys     no shortcuts
+//   suspendHidden  leave WebKit's default, which stops the JavaScript of pages that stay hidden
 //   native         plain coloured views instead of web pages, the floor of what bench can measure
 import AppKit
 import UserNotifications
@@ -13,7 +14,7 @@ import WebKit
 
 struct Config: Decodable {
   struct Service: Decodable { let id, name, url: String }
-  struct Faults: Decodable { var extraMb, burnPercent, switchDelayMs, launchDelayMs, exitAfterMs: Int?; var native, ignoreKeys: Bool? }
+  struct Faults: Decodable { var extraMb, burnPercent, switchDelayMs, launchDelayMs, exitAfterMs: Int?; var native, ignoreKeys, suspendHidden: Bool? }
   let log: String
   let services: [Service]
   let faults: Faults?
@@ -68,10 +69,11 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
     }
     if let percent = faults?.burnPercent, percent > 0 {
       Thread.detachNewThread {
+        // Compare CPU time with the clock, because usleep oversleeps by an amount that differs from run to run.
+        let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         while true {
-          let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-          while clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start < UInt64(percent) * 100_000 {}
-          usleep(UInt32((100 - percent) * 100))
+          while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) * 100 < (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) * UInt64(percent) {}
+          usleep(7000)
         }
       }
     }
@@ -115,6 +117,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
   func webView(for service: Config.Service) -> WKWebView {
     let settings = WKWebViewConfiguration()
     settings.websiteDataStore = .nonPersistent()
+    if config.faults?.suspendHidden != true { settings.preferences.inactiveSchedulingPolicy = .none }
     let bridge = """
       window.Notification = class { static permission = "granted"; static requestPermission() { return Promise.resolve("granted"); }
         constructor(title, options = {}) { webkit.messageHandlers.notify.postMessage({ service: "\(service.id)", title, body: options.body || "", tag: options.tag || "" }); } close() {} };

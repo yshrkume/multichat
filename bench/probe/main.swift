@@ -61,7 +61,7 @@ func run(_ command: Command) throws -> Any {
     return ["width": Int(screen.frame.width), "height": Int(screen.frame.height),
             "scale": screen.backingScaleFactor, "hz": screen.maximumFramesPerSecond]
   case "windows":
-    return onScreenWindows(of: (command.fields["pid"] as? Int).map(pid_t.init))
+    return onScreenWindows()
   case "activate":
     activate(try command.pid())
     return true
