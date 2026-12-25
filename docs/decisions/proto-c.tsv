@@ -14,4 +14,4 @@ ts	phase	decision	why	evidence	result
 2026-12-25T05:58:51Z	alerts	Alerts 用の Helper を外した	requireInteraction の通知を別の bundle ID と古い API で出し、許可も別に尋ねる	experiments/c-cef/build-app	requireInteraction 付きの通知は未検証。ALERTS_HELPER=1 で戻せる
 2026-12-25T05:58:51Z	upgrade	エンジンの更新で Cookie が残るかを、156、158、160 beta の順に確かめた	8週間ごとに上げるので、そのたびにログインが切れるなら方式の欠点になる	evidence/proto-c/summary.md 1章	156 から 158 で消える。158 から 160 は残る
 2026-12-25T05:58:51Z	version	版の遅れを調べた version-lag は消し、docs/research/engine-updates.md を正とした	同じことを2通りの数え方で残すと、どちらが正しいか分からなくなる	docs/research/engine-updates.md	version-lag.txt への参照は古い
-2026-12-25T05:58:51Z	gate	Gmail の関門は Alloy style の 156 を、専用の bundle ID、データ、キーチェーン項目で用意した	試験で消すデータや項目と、本物のログインを分ける。realAccount でデバッグの口とスイッチを禁じ、記録を絞る	experiments/c-cef/gmail/	open
+2026-12-25T05:58:51Z	gate	Gmail の関門は Alloy style の 156 を、専用の bundle ID、データ、キーチェーン項目で用意した	試験で消すデータや項目と、本物のログインを分ける。realAccount でデバッグの口とスイッチを禁じ、記録を絞る	experiments/c-cef/gmail/	ログイン画面と再起動後の Cookie の維持まで確かめた。ログインは持ち主が試す

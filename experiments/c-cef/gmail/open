@@ -44,7 +44,11 @@ EOF
     [ -n "$PID" ] || { echo "not running"; exit 0; }
     kill -TERM "$PID"
     for _ in $(seq 100); do
-      kill -0 "$PID" 2>/dev/null || { echo "quit"; exit 0; }
+      if ! kill -0 "$PID" 2>/dev/null; then
+        tail -1 "$LOG" | grep -q '"event":"quit"' && { echo "quit"; exit 0; }
+        echo "exited without saving the session" >&2
+        exit 1
+      fi
       sleep 0.1
     done
     echo "still running after 10 s: $PID" >&2

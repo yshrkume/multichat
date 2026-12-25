@@ -64,6 +64,8 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func start() {
+        // Chromium's own handler, installed by now, exits without saving cookies. The source below still fires.
+        signal(SIGTERM, SIG_IGN)
         NSApp.setActivationPolicy(.regular)
         NSApp.delegate = self
         let menu = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
@@ -191,7 +193,6 @@ let app = MCApplication.shared as! MCApplication
 let shell = Shell(config)
 shell.log.write("launched", ["pid": ProcessInfo.processInfo.processIdentifier, "engine": MCRuntime.engine])
 app.onTerminate = { shell.quit() }
-signal(SIGTERM, SIG_IGN)
 let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 sigterm.setEventHandler { shell.quit() }
 sigterm.resume()

@@ -299,7 +299,6 @@ static CefScopedLibraryLoader *gLoader;
   // Chrome's bootstrap would treat "--config <path>" as a page to open.
   settings.command_line_args_disabled = true;
   settings.remote_debugging_port = debugPort;
-  settings.disable_signal_handlers = true;  // Chromium's SIGTERM handler exits without saving cookies.
   settings.log_severity = log ? LOGSEVERITY_WARNING : LOGSEVERITY_DISABLE;
   CefString(&settings.root_cache_path) = root.UTF8String;
   CefString(&settings.cache_path) = [root stringByAppendingPathComponent:@"Default"].UTF8String;
