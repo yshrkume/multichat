@@ -1,0 +1,97 @@
+#!/bin/sh
+# Build, assemble and sign MultichatC.app.
+#
+#   usage: scripts/machine-lock build -- experiments/c-cef/build-app      prints the app path
+#   SIGN_IDENTITY=- signs ad hoc.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+OUT="${OUT:-${MULTICHAT_LAB:-$HOME/multichat-lab}/c/build}"
+IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Yasuhiro Kume (PA6YASKM84)}"
+CEF=$("$HERE/fetch-cef")
+ID="${BUNDLE_ID:-dev.yshrkume.multichat.proto-c}"
+FRAMEWORK="Chromium Embedded Framework.framework"
+mkdir -p "$OUT"
+
+if [ "$(cat "$OUT/wrapper/for" 2>/dev/null)" != "$CEF" ]; then
+  rm -rf "$OUT/wrapper"
+  cmake -S "$CEF" -B "$OUT/wrapper" -DCMAKE_BUILD_TYPE=Release -DPROJECT_ARCH=arm64 >&2
+  cmake --build "$OUT/wrapper" --target libcef_dll_wrapper -j 8 >&2
+  echo "$CEF" >"$OUT/wrapper/for"
+fi
+WRAPPER=$(find "$OUT/wrapper" -name libcef_dll_wrapper.a)
+
+CXX="xcrun clang++ -std=c++20 -O2 -arch arm64 -mmacosx-version-min=27.0 -fno-rtti -fno-exceptions"
+$CXX -DCEF_USE_SANDBOX -I"$CEF" "$HERE/app/helper.cc" "$WRAPPER" -framework AppKit -o "$OUT/helper"
+$CXX -fobjc-arc -I"$CEF" -c "$HERE/app/Bridge.mm" -o "$OUT/Bridge.o"
+xcrun swiftc -O -target arm64-apple-macos27.0 -swift-version 6 -module-name MultichatC \
+  -import-objc-header "$HERE/app/Bridge.h" "$HERE/app/main.swift" "$OUT/Bridge.o" "$WRAPPER" \
+  -lc++ -framework Cocoa -framework UserNotifications -o "$OUT/main"
+
+# plist NAME EXECUTABLE BUNDLE_ID [extra keys]
+plist() {
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>$1</string>
+<key>CFBundleDisplayName</key><string>$1</string>
+<key>CFBundleExecutable</key><string>$1</string>
+<key>CFBundleIdentifier</key><string>$2</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>
+<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+$3
+</dict></plist>
+EOF
+}
+
+APP="$OUT/MultichatC.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks"
+cp "$OUT/main" "$APP/Contents/MacOS/MultichatC"
+cp -Rc "$CEF/Release/$FRAMEWORK" "$APP/Contents/Frameworks/"
+plist MultichatC "$ID" "<key>NSPrincipalClass</key><string>MCApplication</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Calls in your chat services.</string>
+<key>NSCameraUsageDescription</key><string>Video calls in your chat services.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Passkeys on a nearby phone, when you sign in.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Calls in your chat services.</string>" \
+  >"$APP/Contents/Info.plist"
+
+sign() {
+  codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$@"
+}
+entitlements() {
+  file="$OUT/$1.entitlements"
+  shift
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>'
+    for key in "$@"; do echo "<key>com.apple.security.$key</key><true/>"; done
+    echo '</dict></plist>'
+  } >"$file"
+  echo "$file"
+}
+
+FW="$APP/Contents/Frameworks/$FRAMEWORK"
+for lib in "$FW"/Libraries/*.dylib; do sign "$lib"; done
+sign "$FW"
+JIT=$(entitlements jit cs.allow-jit)
+NONE=$(entitlements none)
+# No "Alerts" helper: it posts requireInteraction notifications under a bundle ID of its own, through
+# the deprecated API, and asks for permission again. ALERTS_HELPER=1 puts it back.
+for role in "" ${ALERTS_HELPER:+Alerts} GPU Plugin Renderer; do
+  name="MultichatC Helper${role:+ ($role)}"
+  suffix=$(printf %s "${role:+.$role}" | tr '[:upper:]' '[:lower:]')
+  helper="$APP/Contents/Frameworks/$name.app"
+  mkdir -p "$helper/Contents/MacOS"
+  cp "$OUT/helper" "$helper/Contents/MacOS/$name"
+  plist "$name" "$ID.helper$suffix" "<key>LSUIElement</key><string>1</string>" >"$helper/Contents/Info.plist"
+  case $role in GPU | Renderer | Plugin) ent=$JIT ;; *) ent=$NONE ;; esac
+  sign --entitlements "$ent" "$helper"
+done
+sign --entitlements "$(entitlements app device.audio-input device.camera)" "$APP"
+codesign --verify --deep --strict "$APP"
+echo "$APP"

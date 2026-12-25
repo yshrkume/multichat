@@ -18,3 +18,4 @@ ts	phase	decision	why	evidence	result
 2026-12-25T06:34:27Z	gate	D には持ち主のログインを頼まない	1つのアプリに見えず、持ち主の Chrome と通知の名義とリンクの行き先が混ざる見込み	evidence/proto-d/summary.md	D の Gmail ログインは未検証。見送りの判断は比較表で持ち主に確認する
 2026-12-25T06:34:27Z	gate	15:21:10 に3つの窓が同時に止まったのは試作の不具合ではない	親が開いたアプリを T3 が SIGKILL で止めた。スレッドが待機に入って約2分後に、そこから起動したプロセスを片付ける作りのため	launchd のログ「exited due to SIGKILL | sent by t3[1254]」、t3 0.1.14 の trackDescendants	待っている処理を t3_background_wait に登録して開き直した。72 時間の試験は、T3 から起動しない形にする必要がある
 2026-12-25T06:34:27Z	baseline	計測用 Chrome の起動は続ける	書き換わるのは Google の更新機能の共用ファイル（GoogleUpdater、RLZ）で、持ち主の設定とプロファイルは変わらない	evidence/baseline/README.md	持ち主に報告済み
+2026-12-25T06:50:09Z	machine	macOS の更新は完成のあとにし、正式な比較は 27.0.1 で測る	持ち主の決定「macOSの更新はあとでいいや。先に完成させたい」	2026-12-25 の持ち主の発言（このスレッド）	5:25 の決定を置き換える。更新で変わるのは方式 A の WebKit の版。更新後に合格判定の項目を確かめ直す
