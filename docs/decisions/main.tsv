@@ -14,3 +14,7 @@ ts	phase	decision	why	evidence	result
 2026-12-25T05:25:24Z	engine	「公式の最新安定版」は、方式ごとの配布元が出す最新の安定版と読む	持ち主の決定。推奨案のとおり	T3 thread a4e3b813 の持ち主の発言（2026-12-25 14:24）	brief に注記し、engine-updates.md を決定済みにした
 2026-12-25T05:25:24Z	machine	macOS を 27.3.1 に上げ、正式な比較は更新後に測る	持ち主の決定。WebKit の修正 64 件が未適用	同上	時期は未定。ログインの依頼に合わせて持ち主に聞く。勝手に再起動しない
 2026-12-25T05:36:15Z	gate	排他ロックを持ったまま無操作を待つ欠陥を直した	CI と全スレッドのビルドが止まっていた	fix/lock-idle の PR、docs/decisions/lock-idle.tsv	修正
+2026-12-25T06:34:27Z	gate	Gmail の関門は A、B、C とも合格	持ち主が既定の UA のままログインし、普通に終了して開き直しても受信トレイが出た	2026-12-25 15:32 に親が3つの窓で確認。画像は私信が映るので git に入れない	合格。A では Gmail が「サポートされていないブラウザ」の帯を出した
+2026-12-25T06:34:27Z	gate	D には持ち主のログインを頼まない	1つのアプリに見えず、持ち主の Chrome と通知の名義とリンクの行き先が混ざる見込み	evidence/proto-d/summary.md	D の Gmail ログインは未検証。見送りの判断は比較表で持ち主に確認する
+2026-12-25T06:34:27Z	gate	15:21:10 に3つの窓が同時に止まったのは試作の不具合ではない	親が開いたアプリを T3 が SIGKILL で止めた。スレッドが待機に入って約2分後に、そこから起動したプロセスを片付ける作りのため	launchd のログ「exited due to SIGKILL | sent by t3[1254]」、t3 0.1.14 の trackDescendants	待っている処理を t3_background_wait に登録して開き直した。72 時間の試験は、T3 から起動しない形にする必要がある
+2026-12-25T06:34:27Z	baseline	計測用 Chrome の起動は続ける	書き換わるのは Google の更新機能の共用ファイル（GoogleUpdater、RLZ）で、持ち主の設定とプロファイルは変わらない	evidence/baseline/README.md	持ち主に報告済み
