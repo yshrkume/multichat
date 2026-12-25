@@ -102,8 +102,7 @@ def compare(options):
             for start in range(0, len(order), together):
                 batch = order[start:start + together]
                 wait_for_the_screen()
-                status = subprocess.run([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number),
-                                         "--attempt", str(attempt), *passed]).returncode
+                status = finish([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number), "--attempt", str(attempt), *passed])
                 # The next batch waits for the user to leave when it takes the lock, unless the lock is held already.
                 if status and (status != USER_IS_BACK or os.environ.get("MULTICHAT_LOCK")):
                     sys.exit(status)
@@ -112,6 +111,17 @@ def compare(options):
     left = report.left(load(records), list(names.values()), options.rounds)
     if left:
         print(f"{len(left)} runs are still open. Repeat the command with --out {out} to measure them:", *(f"{name}#{number}" for name, number in left))
+
+
+def finish(command):
+    """Exit status of the command. If this process is stopped, the command gets the time to quit the app it launched."""
+    process = subprocess.Popen(command)
+    try:
+        return process.wait()
+    except BaseException:
+        process.terminate()
+        process.wait()
+        raise
 
 
 def wait_for_the_screen():
