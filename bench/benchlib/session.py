@@ -1,7 +1,6 @@
 """Whether the Mac can be measured right now."""
-import time
-
 from .errors import Failed
+from .probe import uptime_ns
 
 
 class UserActive(Failed):
@@ -16,7 +15,7 @@ class Session:
     """One of these serves every app of a run, so that input between two apps is noticed too."""
 
     def __init__(self, probe):
-        self.last_input = time.monotonic() - probe.call("session")["user_idle_s"]
+        self.last_input = probe.call("session")["last_input_ns"]
 
     def check(self, probe):
         state = probe.call("session")
@@ -24,9 +23,9 @@ class Session:
                           ("locked", True), ("display_asleep", True)):
             if state[name] is bad:
                 raise Unusable(f"session is not usable: {name}={state[name]}")
-        if time.monotonic() - state["user_idle_s"] > self.last_input + 0.1:
+        if state["last_input_ns"] > self.last_input + 0.1e9:
             raise UserActive("someone used the keyboard or mouse")
 
     def sent_key(self):
         """A key sent the "system" way counts as input. One sent to a pid does not."""
-        self.last_input = time.monotonic()
+        self.last_input = uptime_ns()

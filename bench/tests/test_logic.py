@@ -8,6 +8,7 @@ from benchlib.errors import Failed
 from benchlib.load import peaks
 from benchlib.measure import notification_times
 from benchlib.membership import members
+from benchlib.probe import uptime_ns
 from benchlib.session import Session, UserActive
 from benchlib.stats import percentile
 from benchlib.target import App
@@ -153,24 +154,28 @@ class NotificationTest(unittest.TestCase):
 class SessionTest(unittest.TestCase):
     USABLE = {"gui": True, "accessibility": True, "screen_recording": True, "post_events": True, "locked": False, "display_asleep": False}
 
-    def probe(self, **state):
-        return types.SimpleNamespace(call=lambda _: {**self.USABLE, **state})
+    def probe(self, idle, **state):
+        """What the probe says when the last input was `idle` seconds before the test began."""
+        return types.SimpleNamespace(call=lambda _: {**self.USABLE, "last_input_ns": self.began - idle * 10**9, **state})
+
+    def setUp(self):
+        self.began = uptime_ns()
 
     def test_input_since_the_start_stops_every_later_app(self):
-        session = Session(self.probe(user_idle_s=200))
-        session.check(self.probe(user_idle_s=200))
+        session = Session(self.probe(200))
+        session.check(self.probe(200))
         for idle in (0, 5, 60):
             with self.assertRaises(UserActive):
-                session.check(self.probe(user_idle_s=idle))
+                session.check(self.probe(idle))
 
     def test_a_key_that_bench_sent_is_not_the_user(self):
-        session = Session(self.probe(user_idle_s=200))
+        session = Session(self.probe(200))
         session.sent_key()
-        session.check(self.probe(user_idle_s=0))
+        session.check(self.probe(0))
 
     def test_a_locked_screen_is_no_place_to_measure(self):
         with self.assertRaisesRegex(Failed, "locked"):
-            Session(self.probe(user_idle_s=200)).check(self.probe(user_idle_s=200, locked=True))
+            Session(self.probe(200)).check(self.probe(200, locked=True))
 
 
 class QuitTest(unittest.TestCase):
