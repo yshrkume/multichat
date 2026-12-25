@@ -7,3 +7,14 @@ Ferdium より速く、省メモリで、長く安定し、ブラウザエンジ
 - 開発のルール: [AGENTS.md](AGENTS.md)
 - 検査: `scripts/check`（CI も同じものを動かす）
 - CI の runner の設置と修復: `scripts/runner-setup`
+
+## 使い方
+
+[署名と公証を済ませた版](docs/release.md) を `/Applications` から開く。左の一覧で各サービスを選び、初回だけそれぞれログインする。Slack を特定のワークスペースで開くには、初回起動前に `~/Library/Application Support/Multichat/workspace.txt` にサブドメインだけを保存する。
+
+- ⌘1〜9 で一覧の順に選ぶ。前後の移動は ⌘⇧[ と ⌘⇧]、再読み込みは ⌘R。
+- 「サービスを追加」で別アカウントを開く。「並べ替え」の矢印で順序を変更する。
+- 未読数が判定できないときは一覧に表示する。Dock は取得できた件数だけを合計する。
+- ウィンドウを閉じてもバックグラウンドで受信を続ける。終了は ⌘Q。次回起動時は直前のサービスを選択する。
+
+実機での確認手順は [verify-multichat](.agents/skills/verify-multichat/SKILL.md) にある。

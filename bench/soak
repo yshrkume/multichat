@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Watch one installed Multichat process for 72 hours, locking only each sample."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import time
+
+from benchlib.membership import identity, members
+from benchlib.probe import Probe
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = Path("/Applications/Multichat.app/Contents")
+LOCK = ROOT / "scripts/machine-lock"
+
+
+def sample():
+    with Probe() as probe:
+        processes = probe.call("processes")
+    roots = [p for p in processes if p["mine"] and p["path"] == str(APP / "MacOS/Multichat")]
+    if len(roots) != 1:
+        sys.exit("Expected one running Multichat in /Applications")
+    root = roots[0]
+    group = members(processes, [root["pid"]])
+    if any(p["footprint"] is None for p in group):
+        sys.exit("Incomplete footprint")
+    return dict(time=time.time(), process=identity(root),
+                asar=hashlib.sha256((APP / "Resources/app.asar").read_bytes()).hexdigest(),
+                processes=len(group), mib=sum(p["footprint"] for p in group) / 2**20)
+
+
+def watch():
+    output = ROOT / "evidence/raw/soak" / time.strftime("%Y%m%d-%H%M%S.jsonl")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    print(output, flush=True)
+    with output.open("x") as log:
+        first = None
+        values = []
+        while True:
+            result = subprocess.check_output([LOCK, "measure", "--", sys.executable, __file__, "sample"])
+            row = json.loads(result)
+            print(json.dumps(row), file=log, flush=True)
+            if first is None:
+                first = row
+            if row["process"] != first["process"] or row["asar"] != first["asar"]:
+                sys.exit("Multichat restarted or changed during the run")
+            values.append(row)
+            if row["time"] - first["time"] >= 72 * 3600:
+                break
+            time.sleep(300)
+    for day in range(3):
+        samples = [r["mib"] for r in values if day <= (r["time"] - first["time"]) / 86400 < day + 1]
+        if not samples:
+            sys.exit("Missing day of samples")
+        print(f"Day {day+1}: {len(samples)} samples, median {statistics.median(samples):.1f} MiB")
+    print("Longest gap (s):", max(b["time"] - a["time"] for a, b in zip(values, values[1:])))
+
+
+if sys.argv[1:] == ["sample"] and os.environ.get("MULTICHAT_LOCK") == "measure":
+    print(json.dumps(sample()))
+elif sys.argv[1:] == ["start"]:
+    subprocess.run([LOCK, "build", "--", sys.executable, "-c",
+                    "from benchlib.probe import build; build()"], cwd=ROOT / "bench", check=True)
+    watch()
+else:
+    sys.exit("usage: bench/soak start")

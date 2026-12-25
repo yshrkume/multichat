@@ -37,3 +37,8 @@ echo "ok bench target"
 printf 'import WebKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\n' >"$WORK/main.swift"
 xcrun swiftc -o "$WORK/probe" "$WORK/main.swift"
 echo "ok swift: $("$WORK/probe")"
+
+for file in app/*.js tests/*.js release/*.mjs; do
+  node --check "$file"
+done
+node --test tests/*.test.js

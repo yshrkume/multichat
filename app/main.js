@@ -1,0 +1,313 @@
+'use strict'
+
+const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, powerMonitor, protocol, screen, session, shell } = require('electron')
+const fs = require('node:fs')
+const path = require('node:path')
+const { services, startURL, navigation, allowed } = require('./services')
+const { load, save, add, move, label } = require('./state')
+const notifications = require('./notifications')
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'multichat', privileges: { standard: true, secure: true } }
+])
+const sidebar = 216
+const dir = app.getPath('userData')
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+app.commandLine.appendSwitch('disable-gpu-rasterization')
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+
+let win
+let state
+let quitting = false
+let sidebarReady = false
+let saveTimer
+const views = new Map()
+
+function persist() {
+  clearTimeout(saveTimer)
+  try {
+    save(dir, state)
+  } catch {
+    dialog.showErrorBox('設定を保存できません', 'ディスクの空き容量と書き込み権限を確認してください。')
+  }
+}
+
+function changed() {
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(persist, 250)
+}
+
+function publish() {
+  if (quitting || win.isDestroyed()) return
+  const items = state.items.map(item => {
+    const { unread, status } = views.get(item.id)
+    return { id: item.id, kind: item.kind, label: label(item), unread, status }
+  })
+  app.setBadgeCount(items.reduce((sum, item) => sum + (item.unread ?? 0), 0))
+  if (sidebarReady) win.webContents.send('state', { items, active: state.active })
+}
+
+function layout() {
+  const [width, height] = win.getContentSize()
+  for (const { view } of views.values()) view.setBounds({ x: sidebar, y: 0, width: width - sidebar, height })
+}
+
+function trimLater(service) {
+  clearTimeout(service.trim)
+  service.trim = setTimeout(() => {
+    const wc = service.view.webContents
+    if (!wc.isDestroyed() && !wc.isCrashed() && service.id !== state.active) wc.send('trim', true)
+  }, 10000)
+}
+
+function showWindow() {
+  if (win.isMinimized()) win.restore()
+  win.show()
+}
+
+function select(id) {
+  const service = views.get(id)
+  if (!service || quitting) return
+  const previous = views.get(state.active)
+  state.active = id
+  clearTimeout(service.trim)
+  win.contentView.addChildView(service.view)
+  service.view.setVisible(true)
+  if (previous !== service) {
+    previous.view.setVisible(false)
+    trimLater(previous)
+    changed()
+  }
+  showWindow()
+  service.view.webContents.focus()
+  publish()
+}
+
+function step(direction) {
+  const items = state.items
+  const index = items.findIndex(item => item.id === state.active)
+  select(items[(index + direction + items.length) % items.length].id)
+}
+
+function menu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'appMenu' }, { role: 'editMenu' },
+    { label: 'サービス', submenu: [
+      ...state.items.map((item, index) => ({
+        label: label(item), accelerator: index < 9 ? `Cmd+${index + 1}` : undefined, click: () => select(item.id)
+      })),
+      { type: 'separator' },
+      { label: '前のサービス', accelerator: 'Cmd+Shift+[', click: () => step(-1) },
+      { label: '次のサービス', accelerator: 'Cmd+Shift+]', click: () => step(1) },
+      { label: '再読み込み', accelerator: 'Cmd+R', click: () => reload(views.get(state.active)) }
+    ] },
+    { role: 'windowMenu' }
+  ]))
+}
+
+function wireLinks(service, wc) {
+  const main = service.view.webContents
+  function route(url, popup) {
+    const action = navigation(service.kind, main.getURL(), url, popup)
+    if (action === 'external') shell.openExternal(url).catch(() => {})
+    if (action === 'return') main.loadURL(url).catch(() => {})
+    return action === 'allow'
+  }
+  wc.setWindowOpenHandler(({ url }) => {
+    if (!route(url, true)) return { action: 'deny' }
+    return { action: 'allow', overrideBrowserWindowOptions: {
+      parent: win, webPreferences: { session: main.session, sandbox: true, contextIsolation: true }
+    } }
+  })
+  wc.on('did-create-window', child => wireLinks(service, child.webContents))
+  const navigate = event => {
+    if (route(event.url, false)) return
+    event.preventDefault()
+    if (wc !== main && ['', 'about:blank'].includes(wc.getURL())) wc.close()
+  }
+  wc.on('will-navigate', navigate)
+  wc.on('will-redirect', event => {
+    if (!event.isMainFrame) return
+    // 最初の転送先は組織ごとの認証画面になることがある。
+    if (wc === main && !wc.getURL() && event.url.startsWith('https://')) return
+    navigate(event)
+  })
+}
+
+function reload(service) {
+  const wc = service.view.webContents
+  if (quitting || wc.isDestroyed()) return
+  clearTimeout(service.retry)
+  service.retry = null
+  if (wc.getURL()) wc.reload()
+  else wc.loadURL(startURL(service)).catch(() => {}) // did-fail-load で再試行する
+}
+
+function retry(service) {
+  if (quitting || service.retry) return
+  service.status = '再接続中'
+  const delay = [0, 1000, 5000, 15000][Math.min(service.failures++, 3)]
+  service.retry = setTimeout(() => reload(service), delay)
+  publish()
+}
+
+function openService(item) {
+  const { kind, id } = item
+  const { origin } = services[kind]
+  const ses = session.fromPartition(`persist:${id}`)
+  ses.setPermissionCheckHandler((_wc, permission, source) => allowed(origin, permission, source))
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const source = details.securityOrigin ?? (details.isMainFrame ? wc?.mainFrame.origin : details.requestingUrl)
+    callback(allowed(origin, permission, source))
+  })
+  ses.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true })
+  notifications(ses, origin, () => select(id))
+
+  const view = new WebContentsView({ webPreferences: {
+    session: ses, preload: path.join(__dirname, 'service-preload.js'),
+    additionalArguments: [`--service-kind=${kind}`, `--service-id=${id}`],
+    sandbox: true, contextIsolation: true, focusOnNavigation: false
+  } })
+  const service = { ...item, view, unread: null, status: '読み込み中', failures: 0 }
+  views.set(id, service)
+  view.setVisible(false)
+  win.contentView.addChildView(view)
+  const wc = view.webContents
+  wireLinks(service, wc)
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.alt) return
+    if (input.control && !input.meta && input.key === 'Tab') {
+      event.preventDefault()
+      step(input.shift ? -1 : 1)
+    } else if (input.meta && !input.control && !input.shift && /^[1-9]$/.test(input.key)) {
+      event.preventDefault()
+      if (!input.isAutoRepeat) select(state.items[Number(input.key) - 1]?.id)
+    }
+  })
+  wc.ipc.on('unread', (event, unread) => {
+    if (event.senderFrame !== wc.mainFrame || event.senderFrame.origin !== origin) return
+    if (unread !== null && (!Number.isSafeInteger(unread) || unread < 0)) return
+    if (service.unread === unread) return
+    service.unread = unread
+    publish()
+  })
+  wc.ipc.on('online', event => {
+    if (event.senderFrame === wc.mainFrame && service.retry) reload(service)
+  })
+  wc.ipc.on('disconnected', event => {
+    if (event.senderFrame === wc.mainFrame && wc.mainFrame.origin === origin) reload(service)
+  })
+  wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) retry(service)
+  })
+  wc.on('render-process-gone', () => retry(service))
+  wc.on('did-navigate', () => {
+    service.unread = null
+    publish()
+  })
+  wc.on('did-finish-load', () => {
+    if (service.retry) return
+    service.failures = 0
+    service.status = ''
+    if (id !== state.active) trimLater(service)
+    publish()
+  })
+  reload(service)
+}
+
+function action(event, data) {
+  if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return
+  switch (data?.type) {
+    case 'ready':
+      sidebarReady = true
+      publish()
+      break
+    case 'select':
+      select(data.id)
+      break
+    case 'reload':
+      if (views.has(data.id)) reload(views.get(data.id))
+      break
+    case 'move':
+      if (!move(state, data.id, data.to)) return
+      changed()
+      menu()
+      publish()
+      break
+    case 'add': {
+      const item = add(state, data.kind, data.workspace)
+      if (!item) return
+      openService(item)
+      layout()
+      menu()
+      select(item.id)
+      break
+    }
+  }
+}
+
+function start() {
+  state = load(dir)
+  const bounds = state.bounds
+  const visible = bounds && screen.getAllDisplays().some(({ workArea: area }) =>
+    bounds.x + bounds.width > area.x + 100 && bounds.x < area.x + area.width - 100 &&
+    bounds.y >= area.y && bounds.y < area.y + area.height - 50)
+  win = new BrowserWindow({
+    show: false, width: bounds?.width ?? 1320, height: bounds?.height ?? 840,
+    ...(visible && { x: bounds.x, y: bounds.y }), minWidth: 820, minHeight: 500,
+    webPreferences: { preload: path.join(__dirname, 'sidebar-preload.js'), sandbox: true, contextIsolation: true }
+  })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', event => event.preventDefault())
+  win.webContents.on('render-process-gone', () => {
+    sidebarReady = false
+    if (!quitting) win.webContents.reload()
+  })
+  win.on('resize', layout)
+  const remember = () => {
+    state.bounds = win.getNormalBounds()
+    changed()
+  }
+  win.on('moved', remember)
+  win.on('resized', remember)
+  win.on('close', event => {
+    if (quitting) return
+    event.preventDefault()
+    win.hide()
+  })
+  app.on('before-quit', () => {
+    quitting = true
+    persist()
+    for (const { view } of views.values()) view.webContents.close()
+  })
+  app.on('activate', showWindow)
+  app.on('second-instance', showWindow)
+  powerMonitor.on('resume', () => {
+    for (const service of views.values()) {
+      const wc = service.view.webContents
+      if (service.retry || wc.isCrashed()) reload(service)
+      else wc.send('resume')
+    }
+  })
+  ipcMain.on('action', action)
+  menu()
+  const assets = new Map([
+    ['sidebar.html', 'text/html'], ['sidebar.css', 'text/css'], ['sidebar.js', 'text/javascript']
+  ])
+  protocol.handle('multichat', request => {
+    const url = new URL(request.url)
+    const file = url.pathname.slice(1)
+    if (url.host !== 'ui' || !assets.has(file)) return new Response(null, { status: 404 })
+    return new Response(fs.readFileSync(path.join(__dirname, file)), {
+      headers: { 'Content-Type': assets.get(file) + '; charset=utf-8' }
+    })
+  })
+  win.loadURL('multichat://ui/sidebar.html')
+  state.items.forEach(openService)
+  layout()
+  select(state.active)
+}
+
+if (app.requestSingleInstanceLock()) app.whenReady().then(start)
+else app.quit()

@@ -1,0 +1,191 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const vm = require('node:vm')
+
+function page(kind, url, title, { worker = false, frame = false, id = 'one' } = {}) {
+  const events = {}
+  const sent = []
+  const layout = []
+  const location = new URL(url)
+  const on = (name, fn) => { events[name] = fn }
+  class Notification {
+    constructor(title, options) {
+      this.nativeTag = this.tag = options?.tag
+      this.body = options?.body
+    }
+    addEventListener(name, fn) { this[name] = fn }
+  }
+  class ServiceWorkerRegistration { showNotification() {} }
+  class Navigator { setAppBadge() {} clearAppBadge() {} }
+  const document = {
+    title, head: {}, body: {}, documentElement: { scrollWidth: 640, scrollHeight: 900 },
+    querySelector: () => null,
+    elementFromPoint: () => layout.push('layout')
+  }
+  class WebSocket {
+    addEventListener(name, fn) { this[name] = fn }
+  }
+  const world = { WebSocket, Notification, ServiceWorkerRegistration, Navigator, location, origin: location.origin }
+  world.self = world.window = world
+  world.top = frame ? { location } : world
+  const electron = {
+    ipcRenderer: { on, send: (...args) => sent.push(structuredClone(args)) },
+    webFrame: {
+      insertCSS(css) { layout.push(css); return 'key' },
+      removeInsertedCSS: key => layout.push(key),
+      clearCache: () => layout.push('clear')
+    },
+    contextBridge: {
+      executeInMainWorld: ({ func, args }) => vm.runInNewContext('(' + func.toString() + ')', world)(...args)
+    }
+  }
+  const file = worker ? 'sw-preload.js' : 'service-preload.js'
+  vm.runInNewContext(readFileSync(join(__dirname, '..', 'app', file), 'utf8'), {
+    require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id] },
+    navigator: { onLine: true },
+    setTimeout(fn) { events.timeout = fn; return fn },
+    clearTimeout(fn) { if (events.timeout === fn) delete events.timeout },
+    self: world, top: world.top, location, window: { addEventListener: on }, document, performance,
+    navigation: { addEventListener: on },
+    MutationObserver: class {
+      constructor(fn) { this.fn = fn }
+      observe(target) { on(target === document.head ? 'mutation' : 'inbox', this.fn) }
+      disconnect() {}
+    }
+  })
+  events.DOMContentLoaded?.()
+  return {
+    world, events, document, sent, layout, Notification,
+    title(text) { document.title = text; events.mutation() },
+    go(path) { location.pathname = path; events.currententrychange() }
+  }
+}
+
+const discord = 'https://discord.com/channels/@me'
+for (const [kind, url, cases] of [
+  ['slack', 'https://app.slack.com/client/T1', [
+    ['2026-goals - Team - Slack', 0], ['general (Channel) - Team 24 - Slack', 0], ['general - Team 24 - 2 new items - Slack', 2],
+    ['* general - Team - Slack', null], ['(1) general - Team - Slack', 1], ['general - 23 件 - Slack', 23]
+  ]],
+  ['gmail', 'https://mail.google.com/mail/u/0/', [
+    ['Inbox (1,234) - a@example.com - Gmail', 1234], ['(9) 件名 - a@example.com - Gmail', null],
+    ['受信トレイ (3) - a@example.com - Gmail', 3], ['受信トレイ - a@example.com - Gmail', 0]
+  ]],
+  ['chatwork', 'https://www.chatwork.com/', [['[5] Chatwork', 5], ['(6) Chatwork', 6], ['Chatwork', 0]]],
+  ['discord', discord, [
+    ['(2) Discord | #general', 2], ['• Discord | #general', null], ['Discord', 0],
+    ['(99+) Discord', null], ['Discord | #24', 0], ['(1,2) Discord', null]
+  ]],
+  ['messenger', 'https://www.facebook.com/messages/', [
+    ['(1) Messenger', 1], ['A さんからメッセージ', null], ['Messenger | Facebook', 0]
+  ]]
+]) {
+  test(kind + ' の題名から件数だけを送り、未知の形式と既読を区別する', () => {
+    const p = page(kind, url, cases[0][0])
+    for (const [title, expected] of cases) {
+      p.title(title)
+      assert.deepEqual(p.sent.at(-1), ['unread', expected])
+    }
+    p.title('形式変更')
+    assert.deepEqual(p.sent.at(-1), ['unread', null])
+    const length = p.sent.length
+    p.title('形式変更')
+    assert.equal(p.sent.length, length)
+  })
+}
+
+test('Gmail のメールを開いている間は件名の数字を無視し、受信トレイの表示に追従する', () => {
+  const p = page('gmail', 'https://mail.google.com/', 'Inbox (13) - Gmail')
+  let label = 'Inbox 12 unread'
+  p.document.querySelector = () => ({ getAttribute: () => label })
+  p.world.location.hash = '#inbox/message'
+  p.title('Inbox (99) - subject - Gmail')
+  label = '受信トレイ 未読 11 件'
+  p.events.inbox()
+  assert.deepEqual(p.sent, [['unread', 13], ['unread', 12], ['unread', 11]])
+})
+
+test('ログイン画面では通知を変更しない。ページ内の移動で付け外しする', async () => {
+  const p = page('discord', 'https://discord.com/login', 'Discord')
+  assert.equal(p.world.Notification, p.Notification)
+  assert.deepEqual(p.sent, [])
+  p.go('/channels/@me')
+  const nav = new p.world.Navigator()
+  await nav.setAppBadge(8)
+  await nav.setAppBadge(8)
+  await nav.setAppBadge()
+  await nav.clearAppBadge()
+  p.go('/login')
+  assert.equal(p.world.Notification, p.Notification)
+  p.go('/channels/@me')
+  assert.deepEqual(p.sent, [0, 8, null, 0, null, 0].map(n => ['unread', n]))
+})
+
+test('同じ tag の通知をアカウントごとに分け、ページのクリック処理を残す', () => {
+  const tags = ['one', 'two'].map(id => {
+    const p = page('discord', discord, 'Discord', { id })
+    const n = new p.world.Notification('hello', { tag: 'same', body: 'test' })
+    assert.ok(n instanceof p.Notification)
+    assert.equal(n.tag, 'same')
+    assert.equal(n.body, 'test')
+    n.click({ isTrusted: false })
+    n.click({ isTrusted: true })
+    assert.deepEqual(p.sent, [['unread', 0], ['notification-click']])
+    return n.nativeTag
+  })
+  assert.notEqual(tags[0], tags[1])
+})
+
+test('ページと Worker からの永続通知を一度ずつ渡し、別サイトには介入しない', async () => {
+  for (const worker of [true, false]) {
+    const p = page('discord', discord, 'Discord', { worker })
+    const options = { body: 'b', tag: 'tag', silent: true, data: 'private' }
+    await new p.world.ServiceWorkerRegistration().showNotification('title', options)
+    assert.deepEqual(p.sent.filter(([name]) => name === 'notification'), [
+      ['notification', { title: 'title', body: 'b', tag: 'tag', silent: true }]
+    ])
+    const other = page('discord', 'https://discord.com.example.org/channels/@me', 'Discord', { worker })
+    await new other.world.ServiceWorkerRegistration().showNotification('title', options)
+    assert.deepEqual(other.sent, [])
+  }
+})
+
+test('オンライン復帰を報告し、隠れているサービス本体だけでメモリを解放する', () => {
+  const p = page('discord', discord, 'Discord')
+  p.events.online({ isTrusted: false })
+  p.events.online({ isTrusted: true })
+  assert.deepEqual(p.sent, [['unread', 0], ['online']])
+  p.events.trim({}, true)
+  assert.deepEqual(p.layout, [])
+  p.document.hidden = true
+  p.events.trim({}, true)
+  assert.match(p.layout[0], /min-width: 640px .*min-height: 900px/)
+  assert.deepEqual(p.layout.slice(1), ['layout', 'key', 'clear'])
+  assert.equal(p.sent.at(-1)[0], 'trimmed')
+  p.go('/login')
+  p.events.trim({}, true)
+  assert.equal(p.layout.length, 4)
+  const frame = page('discord', discord, 'Discord', { frame: true })
+  assert.equal(frame.events.trim, undefined)
+  assert.deepEqual(frame.sent, [])
+})
+
+test('異常切断後に自力で再接続したページは読み直さない', () => {
+  const p = page('discord', discord, 'Discord')
+  const first = new p.world.WebSocket()
+  first.open({ isTrusted: true })
+  first.close({ isTrusted: true, wasClean: false })
+  p.events.resume()
+  assert.ok(p.events.timeout)
+  const replacement = new p.world.WebSocket()
+  replacement.open({ isTrusted: true })
+  assert.equal(p.events.timeout, undefined)
+  replacement.close({ isTrusted: true, wasClean: false })
+  p.events.online({ isTrusted: true })
+  p.events.timeout()
+  assert.deepEqual(p.sent, [['unread', 0], ['online'], ['disconnected']])
+})
