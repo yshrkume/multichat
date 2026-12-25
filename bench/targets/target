@@ -4,10 +4,13 @@
   usage: bench/targets/target start NAME [--services test|real] [--policy active|throttled|suspended] [--debug]
          bench/targets/target audit NAME [--services test|real]
          bench/targets/target stop NAME
+         bench/targets/target copy-login FROM TO [--services test|real]
          bench/targets/target status
 
 NAME is ferdium-7.1.2, ferdium-7.2.3 or chrome. start prints JSON with the pid, the
 version and the data folder. It moves windows, so run it under scripts/machine-lock measure.
+copy-login gives the Ferdium TO the cookies and site data of the Ferdium FROM, so that one
+login serves both. TO keeps what it had in Partitions.previous.
 --debug opens a DevTools port on loopback. Do not measure with it.
 audit runs the target for a minute under a sandbox that kills any process touching the
 owner's Ferdium and Chrome data, and lists the processes that ended. Run it before the
@@ -42,6 +45,10 @@ SERVICES = {
         ("Messenger", "messenger", "https://facebook.com/messages", {}),
     ],
 }
+CONTENT = (1280, 800)
+# What each window adds around the page: Ferdium's service bar, and in 7.2.3 a margin.
+FERDIUM_FRAME = {"7.1.2": (68, 0), "7.2.3": (86, 12)}
+CHROME_FRAME = (0, 87)
 # Ferdium has no setting that only slows a hidden service, so "throttled" is its own middle
 # ground: hibernate after 5 minutes, wake 5 minutes later.
 FERDIUM_POLICIES = {
@@ -74,6 +81,13 @@ def merge_json(path, change):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as file:
         json.dump(value, file, indent=2)
+
+
+def kill(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def wait_for(condition, seconds, what):
@@ -139,10 +153,10 @@ class Target:
                 if int(parent) == pid and "--user-data-dir=" in command:
                     if f"--user-data-dir={self.data} " in command + " ":
                         return
-                    os.kill(pid, signal.SIGKILL)
+                    kill(pid)
                     sys.exit(f"target: {self.name} used the wrong data folder and was killed: {command}")
             time.sleep(0.05)
-        os.kill(pid, signal.SIGKILL)
+        kill(pid)
         sys.exit(f"target: could not confirm the data folder of {self.name}")
 
     def stop(self):
@@ -152,7 +166,7 @@ class Target:
         while pids := self.pids():
             if time.monotonic() > deadline:
                 for pid in pids:
-                    os.kill(pid, signal.SIGKILL)
+                    kill(pid)
                 sys.exit(f"target: {self.name} ignored SIGTERM and was killed")
             time.sleep(0.1)
 
@@ -236,10 +250,15 @@ class Ferdium(Target):
         merge_json(os.path.join(self.data, "config", "settings.json"), lambda settings: settings.update({
             "server": "You are using Ferdium without a server",
             "automaticUpdates": False,
+            # Only custom websites, the test services, would get a bar the real ones lack.
+            "navigationBarBehaviour": "never",
             "hibernationStrategy": "300",
             "wakeUpStrategy": "300",
             **app_settings,
         }))
+        width, height = CONTENT[0] + FERDIUM_FRAME[self.expected][0], CONTENT[1] + FERDIUM_FRAME[self.expected][1]
+        with open(os.path.join(self.data, "window-state.json"), "w") as file:
+            json.dump({"width": width, "height": height, "x": 100, "y": 60}, file)
         # Present means Ferdium already asked for screen recording and will not ask again.
         with open(os.path.join(self.data, ".has-app-requested-screen-capture-permissions"), "w"):
             pass
@@ -282,6 +301,18 @@ class Ferdium(Target):
         shutil.copytree(os.path.join(self.data, "Local Storage"), self.ui_state)
 
 
+    def copy_login(self, source):
+        if self.pids() or source.pids():
+            sys.exit("target: stop both apps first")
+        mine, theirs = (os.path.join(target.data, "Partitions") for target in (self, source))
+        if not os.path.isdir(theirs):
+            sys.exit(f"target: {theirs} does not exist")
+        if os.path.isdir(mine):
+            shutil.rmtree(mine + ".previous", ignore_errors=True)
+            os.rename(mine, mine + ".previous")
+        shutil.copytree(theirs, mine)
+
+
 class Chrome(Target):
     app = CHROME
     executable = os.path.join(CHROME, "Contents/MacOS/Google Chrome")
@@ -291,11 +322,14 @@ class Chrome(Target):
             and f"--user-data-dir={os.path.join(self.home, 'data')}/" in command
 
     def environment(self):
-        return {}
+        # Without it crash reports go to the owner's profile, whatever --user-data-dir says.
+        return {"BREAKPAD_DUMP_LOCATION": os.path.join(self.data, "Crashpad")}
 
     def arguments(self, policy):
         return [f"--user-data-dir={self.data}", "--no-first-run", "--no-default-browser-check",
-                "--use-mock-keychain", *CHROME_POLICIES[policy],
+                "--use-mock-keychain", "--window-position=100,60",
+                f"--window-size={CONTENT[0] + CHROME_FRAME[0]},{CONTENT[1] + CHROME_FRAME[1]}",
+                *CHROME_POLICIES[policy],
                 *[url for _, _, url, _ in SERVICES[self.services]]]
 
     def details(self):
@@ -320,8 +354,9 @@ def make(name, services="test"):
 
 def main():
     parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1])
-    parser.add_argument("action", choices=["start", "audit", "stop", "status"])
+    parser.add_argument("action", choices=["start", "audit", "stop", "copy-login", "status"])
     parser.add_argument("name", nargs="?", choices=NAMES)
+    parser.add_argument("to", nargs="?", choices=NAMES[:-1])
     parser.add_argument("--services", choices=SERVICES, default="test")
     parser.add_argument("--policy", choices=FERDIUM_POLICIES, default="active")
     parser.add_argument("--debug", action="store_true")
@@ -332,6 +367,10 @@ def main():
         parser.error("NAME is missing")
     elif options.action == "stop":
         make(options.name).stop()
+    elif options.action == "copy-login":
+        if not options.to or options.name == "chrome":
+            parser.error("copy-login needs two Ferdium names")
+        make(options.to, options.services).copy_login(make(options.name, options.services))
     elif options.action == "audit":
         print(json.dumps(make(options.name, options.services).audit(), indent=2))
     else:

@@ -17,8 +17,9 @@ Ferdium 7.1.2、Ferdium 7.2.3、Chrome のタブを、持ち主の環境から�
 | `~/Library/Preferences/org.ferdium.*`、`Caches`、`HTTPStorages`、通知の許可 | bundle identifier で決まる | 本体と4つの Helper に専用の bundle identifier を付ける |
 | キーチェーン | Cookie の暗号化が無効な作りで、使わない | 対策は要らない。項目がないことを起動の前後で確かめる |
 | カメラ、マイク、画面収録の許可 | 起動の30秒後に尋ねる | カメラとマイクは entitlement を外す。画面収録は、尋ね終えた印を置く |
+| 集中モードの許可 | 7.2.3 は起動時に尋ねる。画面には起動元のアプリの名前が出ることがある | 集中モードの確認を飛ばす。7.1.2 は配布物に部品が入っておらず、もともと動かない |
 | 内部サーバーのポート 46569 | 使用中なら次の番号を選ぶ | 対策は要らない |
 
 防げないもの: LaunchServices の一覧、通知の設定、Dock の「最近使った項目」に、専用の名前の項目が増える。持ち主の項目は変わらない。
 
-`build-ferdium` は公式の dmg の sha256 と公証を確かめてから、上の変更だけを加えて署名し直す。実行ファイルのコードと Electron は公式のままで、`app.asar` は同じ長さの2か所だけが違う。変えた内容は `~/multichat-lab/ferdium-<版>/build.json` に残る。
+`build-ferdium` は公式の dmg の sha256 と公証を確かめてから、上の変更だけを加えて署名し直す。実行ファイルのコードと Electron は公式のままで、`app.asar` は同じ長さの3か所だけが違う。変えた内容は `~/multichat-lab/ferdium-<版>/build.json` に残る。

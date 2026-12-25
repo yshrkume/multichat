@@ -20,8 +20,10 @@ import asar
 from common import LAB, RELEASES, bundle_id, ferdium_app
 
 # The setters become getters of the same length: a call that would write the owner's
-# state reads it instead.
+# state reads it instead. The Focus check is skipped because it asks for a permission,
+# and macOS puts the question in the name of whatever started the app.
 EDITS = {
+    "electron/ipc-api/dnd.js": [(b"if(!f.isMac){return false}", b"if( f.isMac){return false}")],
     "index.js": [(b".setAsDefaultProtocolClient(", b".isDefaultProtocolClient   (")],
     "enforce-macos-app-location.js": [(b".moveToApplicationsFolder(", b".isInApplicationsFolder  (")],
 }
@@ -71,8 +73,6 @@ def build(version):
     if sha256(dmg) != RELEASES[version]:
         sys.exit(f"build-ferdium: {dmg} does not match the published sha256")
     app = ferdium_app(version)
-    if os.path.exists(app):
-        sys.exit(f"build-ferdium: {app} already exists")
     os.makedirs(os.path.dirname(app), exist_ok=True)
 
     with tempfile.TemporaryDirectory(dir=home) as work:
@@ -117,6 +117,8 @@ def build(version):
             sign(helper, granted[helper], work)
         sign(stage, granted[stage], work)
         run("codesign", "--verify", "--deep", "--strict", stage)
+        if os.path.exists(app):
+            os.rename(app, os.path.join(work, "replaced"))
         os.rename(stage, app)
 
     with open(os.path.join(home, "build.json"), "w") as file:
