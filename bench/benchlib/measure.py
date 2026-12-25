@@ -406,7 +406,7 @@ def measure(probe, target, recorder, mock, options, session):
         "notification_ms": lambda: run.notifications(options.notifications),
     }
     pending = wanted(options)
-    touched = False
+    touched = finished = False
     try:
         run.check_session()
         if mock and target.message_delay_ms:
@@ -434,10 +434,12 @@ def measure(probe, target, recorder, mock, options, session):
             except Failed as error:
                 recorder.write(pending[0], error=str(error))
             pending.pop(0)
+        finished = True
     except Failed as error:
         touched = isinstance(error, UserActive)
         for name in pending:
             recorder.write(name, error=str(error))
+        finished = True
     finally:
         with contextlib.suppress(Failed):
             probe.call("unwatch")
@@ -448,7 +450,7 @@ def measure(probe, target, recorder, mock, options, session):
         # After quit, which finds the processes of an app that failed before its first step.
         busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
         noisy = [{**p, "parents": run.load.ancestors(p["pid"])} for p in busiest if p["percent"] >= LIMIT]
-        recorder.write("load", busiest=busiest[:10], noisy=noisy, touched=touched,
+        recorder.write("load", busiest=busiest[:10], noisy=noisy, touched=touched, finished=finished,
                        blocked=sorted(run.blocked), load=os.getloadavg())
 
 

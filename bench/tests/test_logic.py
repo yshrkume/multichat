@@ -11,7 +11,7 @@ from benchlib.load import peaks
 from benchlib.measure import notification_times
 from benchlib.membership import members
 from benchlib.probe import uptime_ns
-from benchlib.session import Session, UserActive
+from benchlib.session import NotAllowed, Session, Unusable, UserActive
 from benchlib.stats import percentile
 from benchlib.target import App
 
@@ -195,6 +195,12 @@ class SessionTest(unittest.TestCase):
         with self.assertRaisesRegex(Failed, "locked"):
             Session(self.probe(200)).check(self.probe(200, locked=True))
 
+    def test_only_a_missing_permission_is_beyond_waiting(self):
+        for state, kind in (({"screen_recording": False}, NotAllowed), ({"display_asleep": True}, Unusable)):
+            with self.assertRaises(Unusable) as raised:
+                Session(self.probe(200)).check(self.probe(200, **state))
+            self.assertIs(type(raised.exception), kind)
+
 
 class QuitTest(unittest.TestCase):
     def test_after_a_failed_launch_only_the_copy_with_our_data_folder_is_stopped(self):
@@ -272,6 +278,11 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(report.left(rows, ["a", "b"], 3), [("a", 0), ("b", 0), ("a", 1), ("b", 1), ("b", 2)])
         self.assertEqual(report.left(rows + self.attempt(0, 1, 120.0) + self.attempt(1, 2, 140.0), ["a"], 3), [])
 
+    def test_a_run_that_was_stopped_is_open_although_it_cleaned_up(self):
+        rows = self.rows("startup_ms", {"value": 500.0}) + [{**self.ended, "finished": False}]
+        self.assertEqual(report.left(rows, ["a"], 1), [("a", 0)])
+        self.assertIn("途中で停止 1", self.line(rows, "外した回"))
+
     def test_a_run_set_aside_by_hand_stays_out_of_every_number(self):
         rows = self.attempt(0, 0, 900.0) + self.attempt(1, 0, 800.0, ("mysqld", 99.0)) + self.attempt(0, 1, 100.0)
         rows += [{"target": "a", "round": number, "attempt": 0, "metric": "void", "reason": "版が混在"} for number in (0, 1)]
@@ -288,7 +299,7 @@ class ReportTest(unittest.TestCase):
                      "processes": [{"name": name, "mib": mib} for name, mib in sizes]}, {**self.ended, "target": target}]
         rows = memory("a", 200.0, ("main", 80.0), ("page", 50.0), ("page", 70.0)) + memory("b", 130.0, ("main", 130.0))
         self.assertIn("| a | page | 2 | 120 | 70.0、50.0 |", report.breakdown(rows))
-        self.assertIn("| b | 130 | 65% |", report.shares(rows, "a"))
+        self.assertIn("| b | 130 | 65.0% |", report.shares(rows, "a"))
         self.assertIn("割合は出せない", report.shares(rows, "c"))
 
     def test_an_app_that_was_never_launched_still_gets_a_table(self):

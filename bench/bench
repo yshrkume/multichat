@@ -26,9 +26,9 @@ from benchlib.membership import members
 from benchlib.mock import Mock, MockFailed
 from benchlib.probe import BENCH, Probe, build
 from benchlib.services import PORT
-from benchlib.session import Session, UserActive
+from benchlib.session import NotAllowed, Session, Unusable, UserActive
 from benchlib.target import App, Target
-from benchlib.windows import always_covered, check_clear
+from benchlib.windows import Hidden, always_covered, check_clear
 
 REPO = os.path.dirname(BENCH)
 USER_IS_BACK = 3  # exit status
@@ -67,7 +67,6 @@ def run(options):
         except MockFailed as error:
             for name in wanted(options):
                 recorder.write(name, error=str(error))
-            recorder.write("load", noisy=[])
     # The next run could be next in the same turn of the lock.
     with Probe() as probe:
         try:
@@ -95,10 +94,10 @@ def compare(options):
     builds = {names[path]: pins.check(Target(path).app) for path in options.targets}
     for row in report.usable(load(records)):
         if row["metric"] == "run" and row["target"] in builds:
-            if row["settings"] != settings_of(options):
+            if row.get("settings") != settings_of(options):
                 sys.exit(f"bench: {out} was measured with other settings")
-            if row.get("app_sha256", builds[row["target"]]) != builds[row["target"]]:
-                sys.exit(f"bench: {out} holds runs of another build of {row['target']}. Set them aside with bench/bench void")
+            if row.get("app_sha256") != builds[row["target"]]:
+                sys.exit(f"bench: {out} holds runs of another or an unknown build of {row['target']}. Set them aside with bench/bench void")
     for _ in range(1 + options.retries):
         left = report.left(load(records), list(names.values()), options.rounds)
         attempt = 1 + max((r["attempt"] for r in load(records)), default=-1)
@@ -143,11 +142,16 @@ def wait_until_quiet():
                 busy = busy_now()
                 if not busy:
                     return
-                raise Failed(f"{busy[0]['name']} keeps a core busy")
+                reason = f"{busy[0]['name']} keeps a core busy"
+            except NotAllowed as error:
+                sys.exit(f"bench: {error}")
+            except (Unusable, UserActive, Hidden) as error:
+                reason = str(error)
             except Failed as error:
-                if str(error) != said:
-                    said = str(error)
-                    print(f"bench: waiting, {said}", flush=True)
+                sys.exit(f"bench: {error}")
+        if reason != said:
+            said = reason
+            print(f"bench: waiting, {said}", flush=True)
         time.sleep(10)
 
 
@@ -217,6 +221,14 @@ def leakcheck(options):
                 neighbour.quit()
 
 
+def stop(number, _):
+    """Unwind on a kill too, so that the app and the services started here are stopped. Ctrl-C reaches a run several times,
+    directly and through its parents, and only the first may interrupt it."""
+    for other in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(other, lambda *_: None)
+    sys.exit(128 + number)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(required=True, metavar="command")
@@ -261,8 +273,8 @@ def main():
     leaks.add_argument("--out")
     leaks.set_defaults(call=leakcheck)
     options = parser.parse_args()
-    # Unwind on a kill too, so that the app and the services started here are stopped.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, stop)
     options.call(options)
 
 

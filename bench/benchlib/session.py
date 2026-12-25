@@ -8,7 +8,11 @@ class UserActive(Failed):
 
 
 class Unusable(Failed):
-    """The screen is locked or asleep, or a permission is missing."""
+    """The screen is locked or asleep. That can pass."""
+
+
+class NotAllowed(Unusable):
+    """No GUI session or a missing permission. Waiting does not help."""
 
 
 class Session:
@@ -22,7 +26,7 @@ class Session:
         for name, bad in (("gui", False), ("accessibility", False), ("screen_recording", False), ("post_events", False),
                           ("locked", True), ("display_asleep", True)):
             if state[name] is bad:
-                raise Unusable(f"session is not usable: {name}={state[name]}")
+                raise (Unusable if bad else NotAllowed)(f"session is not usable: {name}={state[name]}")
         if state["last_input_ns"] > self.last_input + 0.1e9:
             raise UserActive("someone used the keyboard or mouse")
 

@@ -34,8 +34,8 @@ def blocked_runs(records):
 
 
 def cut_runs(records):
-    """The runs that were killed before their last record."""
-    return {run_of(r) for r in records} - {run_of(r) for r in records if r["metric"] == "load"}
+    """The runs that were stopped before every metric had a value or a reason, or that never got as far as the app."""
+    return {run_of(r) for r in records} - {run_of(r) for r in records if r["metric"] == "load" and r.get("finished", True)}
 
 
 def void_runs(records):
@@ -187,7 +187,7 @@ def shares(records, base):
     if base not in medians:
         return f"{base} の合計 footprint がないので、割合は出せない。"
     return "\n".join([f"| 対象 | 合計 footprint の中央値 (MiB) | {base} に対する割合 |", "|---|---|---|",
-                      *(f"| {name} | {number(median)} | {100 * median / medians[base]:.0f}% |" for name, median in medians.items())])
+                      *(f"| {name} | {number(median)} | {100 * median / medians[base]:.1f}% |" for name, median in medians.items())])
 
 
 def markdown(records, base=None):
