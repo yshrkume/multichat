@@ -7,8 +7,9 @@
 
 build    shared: any number run together, never during a measurement.
 measure  exclusive: waits for running builds to finish, and new builds wait for it.
-         It also waits until nobody has touched the keyboard or mouse for --idle
-         seconds (default 120), because measurements drive windows on the screen.
+         It first waits, without holding the lock, until nobody has touched the
+         keyboard or mouse for --idle seconds (default 120), because measurements
+         drive windows on the screen. Builds keep running while someone uses the Mac.
 
 The locks are flock(2) on files both the owner and CI's _ghrunner can open. The kernel
 drops them when this process exits, so a crash never leaves a stale lock. A command
@@ -117,13 +118,19 @@ def main(argv):
     if held:
         sys.exit("machine-lock: a build cannot start a measurement")
 
-    # A measurement keeps the gate while it waits, so later builds queue behind it.
+    # A measurement keeps the gate while it waits for builds, so later builds queue behind it.
     gate = open_shared("gate")
     main_fd = open_shared("main")
     if mode == "measure":
-        lock(gate, fcntl.LOCK_EX, "another measurement")
-        lock(main_fd, fcntl.LOCK_EX, "running builds")
-        wait_idle(idle)
+        while True:
+            wait_idle(idle)
+            lock(gate, fcntl.LOCK_EX, "another measurement")
+            lock(main_fd, fcntl.LOCK_EX, "running builds")
+            if idle_seconds() >= idle:
+                break
+            # Someone came back while this waited for the lock. Let builds run meanwhile.
+            fcntl.flock(main_fd, fcntl.LOCK_UN)
+            fcntl.flock(gate, fcntl.LOCK_UN)
     else:
         lock(gate, fcntl.LOCK_SH, "a measurement")
         lock(main_fd, fcntl.LOCK_SH, "a measurement")
