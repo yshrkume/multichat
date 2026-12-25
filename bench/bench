@@ -4,6 +4,7 @@
   bench/bench run TARGET.json... [options]          one run of each app, one after another
   bench/bench compare TARGET.json... [--rounds 5]   alternate the apps, then print a table
   bench/bench report DIR                            print the table of an earlier run again
+  bench/bench void DIR TARGET REASON                set aside every run of TARGET so far
   bench/bench memory PID                            footprint of an app that is already running
   bench/bench leakcheck TARGET.json [--beside T]    look for processes that the footprint misses
 """
@@ -16,9 +17,10 @@ import sys
 import time
 from contextlib import nullcontext
 
-from benchlib import report
+from benchlib import pins, report
 from benchlib.errors import Failed
 from benchlib.leakcheck import names, one_round, summary
+from benchlib.load import busy_now
 from benchlib.measure import MIB, Recorder, describe, footprint_tool, measure, wanted
 from benchlib.membership import members
 from benchlib.mock import Mock, MockFailed
@@ -90,8 +92,13 @@ def compare(options):
     together = max(1, int(560 // seconds))
     records = os.path.join(out, "records.jsonl")
     names = {path: Target(path, options.port, options.query).name for path in options.targets}
-    if any(r["settings"] != settings_of(options) for r in load(records) if r["metric"] == "run" and r["target"] in names.values()):
-        sys.exit(f"bench: {out} was measured with other settings")
+    builds = {names[path]: pins.check(Target(path).app) for path in options.targets}
+    for row in report.usable(load(records)):
+        if row["metric"] == "run" and row["target"] in builds:
+            if row["settings"] != settings_of(options):
+                sys.exit(f"bench: {out} was measured with other settings")
+            if row.get("app_sha256", builds[row["target"]]) != builds[row["target"]]:
+                sys.exit(f"bench: {out} holds runs of another build of {row['target']}. Set them aside with bench/bench void")
     for _ in range(1 + options.retries):
         left = report.left(load(records), list(names.values()), options.rounds)
         attempt = 1 + max((r["attempt"] for r in load(records)), default=-1)
@@ -101,7 +108,7 @@ def compare(options):
             order = [path for path in options.targets[first:] + options.targets[:first] if (names[path], number) in left]
             for start in range(0, len(order), together):
                 batch = order[start:start + together]
-                wait_for_the_screen()
+                wait_until_quiet()
                 status = finish([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number), "--attempt", str(attempt), *passed])
                 # The next batch waits for the user to leave when it takes the lock, unless the lock is held already.
                 if status and (status != USER_IS_BACK or os.environ.get("MULTICHAT_LOCK")):
@@ -124,14 +131,19 @@ def finish(command):
         raise
 
 
-def wait_for_the_screen():
-    """Without the lock, so that whoever left a dialog open can close it. Under the lock the run itself notes what is in the way."""
+def wait_until_quiet():
+    """Until nothing covers the screen and no process keeps a core busy. Without the lock, so that whoever is in the way
+    can finish. Under the lock the run itself notes what is in the way."""
     said = None
     while not os.environ.get("MULTICHAT_LOCK"):
         with Probe() as probe:
             try:
                 Session(probe).check(probe)
-                return check_clear([w for w in probe.call("windows") if w["layer"] > 0], always_covered(probe.call("display")))
+                check_clear([w for w in probe.call("windows") if w["layer"] > 0], always_covered(probe.call("display")))
+                busy = busy_now()
+                if not busy:
+                    return
+                raise Failed(f"{busy[0]['name']} keeps a core busy")
             except Failed as error:
                 if str(error) != said:
                     said = str(error)
@@ -141,6 +153,15 @@ def wait_for_the_screen():
 
 def load(records):
     return report.load(records) if os.path.exists(records) else []
+
+
+def void(options):
+    """The runs stay in the folder, but count for nothing."""
+    path = os.path.join(options.folder, "records.jsonl")
+    records = report.load(path)
+    runs = {report.run_of(r) for r in records if r["target"] == options.target} - set(report.void_runs(records))
+    for target, number, attempt in sorted(runs):
+        Recorder(path, target=target, round=number, attempt=attempt).write("void", reason=options.reason)
 
 
 def show_report(options):
@@ -218,6 +239,11 @@ def main():
     again.add_argument("folder")
     again.add_argument("--against", metavar="NAME", help="also print each footprint as a share of this target's")
     again.set_defaults(call=show_report)
+    aside = commands.add_parser("void")
+    aside.add_argument("folder")
+    aside.add_argument("target")
+    aside.add_argument("reason", help="a few words for the table")
+    aside.set_defaults(call=void)
     running = commands.add_parser("memory")
     running.add_argument("pid", type=int)
     running.set_defaults(call=memory)

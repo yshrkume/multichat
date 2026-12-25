@@ -1,6 +1,6 @@
 {
   "name": "proto-c-throttled",
-  "app": "~/multichat-lab/bench/proto-c/MultichatC.app",
+  "app": "~/multichat-lab/bench/pinned/proto-c/MultichatC.app",
   "dataDir": "~/multichat-lab/bench/proto-c-data",
   "config": {"policy": "throttled"},
   "args": ["--config", "{config}"]

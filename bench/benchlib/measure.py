@@ -8,7 +8,7 @@ import subprocess
 import time
 from datetime import datetime
 
-from . import screen, windows
+from . import pins, screen, windows
 from .errors import Failed
 from .load import LIMIT, Load, peaks
 from .membership import descendants, identity
@@ -447,7 +447,8 @@ def measure(probe, target, recorder, mock, options, session):
             recorder.write("quit", killed=run.app.quit())
         # After quit, which finds the processes of an app that failed before its first step.
         busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
-        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], touched=touched,
+        noisy = [{**p, "parents": run.load.ancestors(p["pid"])} for p in busiest if p["percent"] >= LIMIT]
+        recorder.write("load", busiest=busiest[:10], noisy=noisy, touched=touched,
                        blocked=sorted(run.blocked), load=os.getloadavg())
 
 
@@ -458,7 +459,7 @@ def wanted(options):
 
 
 def describe(target, recorder, settings):
-    recorder.write("run", settings=settings, app_version=target.version, bundle_id=target.bundle_id, load=os.getloadavg(), macos=macos_version(),
+    recorder.write("run", settings=settings, app=target.app, app_sha256=pins.check(target.app), app_version=target.version, bundle_id=target.bundle_id, load=os.getloadavg(), macos=macos_version(),
                    services=target.services, urls=target.urls, config=target.config)
 
 

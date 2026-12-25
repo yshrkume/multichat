@@ -38,16 +38,21 @@ def cut_runs(records):
     return {run_of(r) for r in records} - {run_of(r) for r in records if r["metric"] == "load"}
 
 
+def void_runs(records):
+    """The runs that someone set aside by hand, with the reason."""
+    return {run_of(r): r["reason"] for r in records if r["metric"] == "void"}
+
+
 def usable(records):
     """Without the runs that say nothing about the app. Its own failures stay."""
-    dropped = {*noisy_runs(records), *touched_runs(records), *blocked_runs(records), *cut_runs(records)}
+    dropped = {*noisy_runs(records), *touched_runs(records), *blocked_runs(records), *cut_runs(records), *void_runs(records)}
     return [r for r in records if run_of(r) not in dropped]
 
 
 def unresolved(records):
     """Targets with a round that another process spoilt however often it was repeated."""
     settled = {run_of(r)[:2] for r in usable(records)}
-    return {target for target, number, _ in noisy_runs(records) if (target, number) not in settled}
+    return {target for target, number, _ in set(noisy_runs(records)) - set(void_runs(records)) if (target, number) not in settled}
 
 
 def left(records, names, rounds):
@@ -91,12 +96,15 @@ def sampled_cells(records, metric):
 
 
 def dropped_cell(records):
+    void = Counter(void_runs(records).values())
+    records = [r for r in records if run_of(r) not in void_runs(records)]
     noisy, touched, blocked, cut = noisy_runs(records), touched_runs(records), blocked_runs(records), cut_runs(records)
     worst = {}
     for process in (p for found in noisy.values() for p in found):
         worst[process["name"]] = max(worst.get(process["name"], 0), process["percent"])
     names = "、".join(f"{name} {percent:.0f}%" for name, percent in sorted(worst.items(), key=lambda item: -item[1]))
-    parts = [f"負荷 {len(noisy)}（{names}）"] if noisy else []
+    parts = [f"{reason} {count}" for reason, count in void.items()]
+    parts += [f"負荷 {len(noisy)}（{names}）"] if noisy else []
     parts += [f"持ち主の入力 {len(touched)}"] if touched else []
     parts += [f"画面が隠れた {len(blocked)}（{'、'.join(sorted(set().union(*blocked.values())))}）"] if blocked else []
     parts += [f"途中で停止 {len(cut)}"] if cut else []
@@ -125,10 +133,12 @@ def conditions(records):
     for name in dict.fromkeys(r["target"] for r in records):
         rows = [r for r in records if r["target"] == name]
         runs = [r for r in rows if r["metric"] == "run"]
+        builds = {r.get("app_sha256", "記録なし")[:12] for r in usable(rows) if r["metric"] == "run"}
         agents = {p["agent"] for r in rows if r["metric"] == "pages" for p in r["loaded"]}
         loads = [r["load"][0] for r in rows if "load" in r]
         lines.append(f"- {name}: 版 {', '.join(sorted({r['app_version'] for r in runs}))}、macOS {', '.join(sorted({r['macos'] for r in runs}))}、"
                      f"{len(runs)} 走、負荷平均 {min(loads):.1f}–{max(loads):.1f}")
+        lines += [f"  - アプリの sha256: {'、'.join(sorted(builds))}"] if builds else []
         lines += [f"  - UA: `{agent}`" for agent in sorted(agents)]
         errors = Counter((r["metric"], r["error"]) for r in usable(rows) if "error" in r)
         lines += [f"  - 失敗 {count} 件: {metric}: {error}" for (metric, error), count in errors.most_common()]

@@ -1,9 +1,11 @@
 import json
+import os
+import tempfile
 import types
 import unittest
 from unittest import mock
 
-from benchlib import report, screen, windows
+from benchlib import pins, report, screen, windows
 from benchlib.errors import Failed
 from benchlib.load import peaks
 from benchlib.measure import notification_times
@@ -151,6 +153,22 @@ class NotificationTest(unittest.TestCase):
                          {"accepted": [5999.999, 6000.0], "delivered": [6100.0]})
 
 
+class PinTest(unittest.TestCase):
+    def test_any_change_inside_an_app_changes_its_digest(self):
+        with tempfile.TemporaryDirectory() as app:
+            os.mkdir(os.path.join(app, "Resources"))
+            path = os.path.join(app, "Resources", "app.asar")
+            found = []
+            for content in ("one", "two", "one"):
+                with open(path, "w") as file:
+                    file.write(content)
+                found.append(pins.digest(app))
+            os.symlink("Resources", os.path.join(app, "Current"))
+            found.append(pins.digest(app))
+        self.assertEqual(found[0], found[2])
+        self.assertEqual(len(set(found)), 3)
+
+
 class SessionTest(unittest.TestCase):
     USABLE = {"gui": True, "accessibility": True, "screen_recording": True, "post_events": True, "locked": False, "display_asleep": False}
 
@@ -252,6 +270,13 @@ class ReportTest(unittest.TestCase):
         self.assertIn("持ち主の入力 1、画面が隠れた 1（Finder）、途中で停止 1", self.line(rows, "外した回"))
         self.assertEqual(report.left(rows, ["a", "b"], 3), [("a", 0), ("b", 0), ("a", 1), ("b", 1), ("b", 2)])
         self.assertEqual(report.left(rows + self.attempt(0, 1, 120.0) + self.attempt(1, 2, 140.0), ["a"], 3), [])
+
+    def test_a_run_set_aside_by_hand_stays_out_of_every_number(self):
+        rows = self.attempt(0, 0, 900.0) + self.attempt(1, 0, 800.0, ("mysqld", 99.0)) + self.attempt(0, 1, 100.0)
+        rows += [{"target": "a", "round": number, "attempt": 0, "metric": "void", "reason": "版が混在"} for number in (0, 1)]
+        self.assertIn("100（100–100、1 回）", self.line(rows, "合計"))
+        self.assertEqual(self.line(rows, "外した回"), "| 外した回 | 版が混在 2 |")
+        self.assertEqual(report.left(rows, ["a"], 2), [("a", 1)])
 
     def test_a_failure_of_the_app_itself_is_not_measured_again(self):
         self.assertEqual(report.left(self.rows("memory_mib", {"error": "the app exited"}) + [self.ended], ["a"], 1), [])

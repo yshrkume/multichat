@@ -1,6 +1,6 @@
 {
   "name": "proto-b",
-  "app": "~/multichat-lab/b/build/multichat-proto-b-darwin-arm64/multichat-proto-b.app",
+  "app": "~/multichat-lab/bench/pinned/proto-b/multichat-proto-b.app",
   "dataDir": "~/multichat-lab/bench/proto-b-data",
   "config": {"policy": "active"},
   "args": ["--config", "{config}"]
