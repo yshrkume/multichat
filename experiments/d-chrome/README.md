@@ -24,6 +24,7 @@ open -n experiments/d-chrome/build/ProtoD.app --args --config /絶対パス/conf
 
 - Chrome には必ず `dataDir` の下の専用フォルダと `--use-mock-keychain` を渡す。ログインを試すときは、このスイッチの扱いを決め直す必要がある。
 - 既定の Chrome は持ち主と同じ実行ファイルなので、終了時は自分が起動した PID だけを SIGKILL で止める。ほかの Chrome は `Browser.close` で閉じる。
+- `policy` の `suspended` は、切り替えるたびに Chrome を正常に終了させる。実 Chrome では使えず、起動時に断る。ほかの Chrome での動きも未検証。
 
 ## 共通条件と違うところ
 
@@ -35,16 +36,7 @@ open -n experiments/d-chrome/build/ProtoD.app --args --config /絶対パス/conf
 | `unread` は変わったとき | 題名を1秒ごとに読むので、最大約1秒遅れる | 題名の変化を知らせる CDP のイベントが来なかった |
 | 裏のサービスは見えない | 重なった裏のページも `visible` のまま | 別の Chrome の窓に覆われても、隠れたと見なされなかった |
 
-合計メモリは、ProtoD と、`--user-data-dir` が `dataDir` の下にある Chrome の全プロセスを足す。`crashpad` の補助プロセスは launchd の子になるので、親子関係だけで拾うと漏れる。
-
-## Gmail のログインを試す
-
-`gmail-open` は、ProtoD を通さずに、実 Chrome のアプリの窓で Gmail だけを開く。`~/multichat-lab/d/gmail/open` に置いて使う。`--quit` で終了、`--status` で PID、版、UA を出す。
-
-- CDP も `--use-mock-keychain` も使わない。Cookie の暗号化には、Chrome が持ち主の Chrome と同じキーチェーンの項目（Chrome Safe Storage）を使う見込み。許可画面は出なかった。
-- UA は、同じ実行ファイルを空のプロファイルで動かし、模擬サービスで受けた値。動いている窓に直接は聞けない。
-- 窓の題名はページの題名になり、方式の名前は出せない。`--window-name` は効かなかった。
-- 開いている間に Dock の Chrome やほかのアプリのリンクを押すと、この窓の Chrome が受け取るおそれがある。先に自分の Chrome を起動しておくと避けられる見込み。
+`run.py isolation` が出すプロセス数と footprint は、Chrome だけの値で、ProtoD を含まない。Chrome の本体と子に、launchd の子になる `crashpad` の補助プロセスを足している。共通条件の合計メモリにするには、ProtoD の分も足す必要がある。
 
 ## 確認用の Chrome
 

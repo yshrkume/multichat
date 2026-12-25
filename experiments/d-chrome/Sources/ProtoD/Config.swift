@@ -40,9 +40,18 @@ struct Config: Decodable {
               let data = FileManager.default.contents(atPath: args[i + 1]) else {
             fatalError("usage: ProtoD --config <config.json>")
         }
-        do { return try JSONDecoder().decode(Config.self, from: data) }
+        let config: Config
+        do { config = try JSONDecoder().decode(Config.self, from: data) }
         catch { fatalError("bad config: \(error)") }
+        // Suspending quits a Chrome normally at every switch. The installed one is only ever killed (see App.swift).
+        if config.policy == .suspended && config.usesInstalledChrome {
+            FileHandle.standardError.write(Data("ProtoD: policy suspended needs a Chrome other than the installed one\n".utf8))
+            exit(2)
+        }
+        return config
     }
+
+    var usesInstalledChrome: Bool { chromePath.hasPrefix("/Applications/Google Chrome.app/") }
 
     var chromePath: String {
         chrome ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"

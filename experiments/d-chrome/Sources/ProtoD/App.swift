@@ -65,14 +65,13 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         quitting = true
-        // A normal quit makes Chrome clear all delivered notifications of its bundle id. For the
-        // installed Chrome those include the owner's, so it is killed before its pipe closes.
-        let installed = config.chromePath.hasPrefix("/Applications/Google Chrome.app/")
+        // Chrome's source can clear every delivered notification of its bundle id on a normal quit. That was
+        // not seen here, but for the installed Chrome those would include the owner's, so it is killed.
         for chrome in chromes where chrome.pid > 0 {
-            if installed { kill(chrome.pid, SIGKILL) } else { chrome.send("Browser.close") }
+            if config.usesInstalledChrome { kill(chrome.pid, SIGKILL) } else { chrome.send("Browser.close") }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            self.chromes.filter { $0.pid > 0 && !installed }.forEach { kill($0.pid, SIGTERM) }
+            self.chromes.filter { $0.pid > 0 && !self.config.usesInstalledChrome }.forEach { kill($0.pid, SIGTERM) }
             app.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -201,8 +200,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A page Chrome opened by itself: window.open or a link with target=_blank. It is paused
-    /// before its first request, so an outside link can go to the default browser instead.
+    /// A page Chrome opened by itself: window.open or a link with target=_blank. It is paused before the
+    /// page loads, so an outside link can go to the default browser instead. Its request may already be out.
     func extraPage(_ chrome: Chrome, target: String, session: String, opener: String?) {
         let owner = tiles.first { $0.target != nil && $0.target == opener } ?? tiles.first { $0.chrome === chrome }!
         let url = owner.opening ?? ""
@@ -278,7 +277,7 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func activationChanged(_ note: Notification) {
         let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         let pid = app?.processIdentifier ?? 0
-        let ours = pid == getpid() || chromes.contains { $0.pid == pid }
+        let ours = pid == getpid() || (pid > 0 && chromes.contains { $0.pid == pid })
         setHotKeys(ours)
         if ours, (config.isolation ?? .dataDir) == .dataDir,
            let tile = tiles.first(where: { $0.chrome.pid == pid }), tile.index != current {

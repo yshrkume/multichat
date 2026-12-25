@@ -75,7 +75,7 @@ def isolation(mode):
             action()
             time.sleep(4)
             after = {c.pid: family(c.pid) for c in chromes}
-            lost = {"s1's browser" if b == first.pid else "others": dict(collections.Counter(
+            lost = {f"{owner[b]}'s browser": dict(collections.Counter(
                 k for p, k in before[b].items() if p not in after[b])) for b in before if before[b].keys() - after[b].keys()}
             answers = {}
             for s, (c, _) in pages.items():
@@ -86,6 +86,7 @@ def isolation(mode):
             raw.note("kill", what_died=label, lost=lost, answers=answers)
 
         first = pages["s1"][0]
+        owner = {c.pid: s for s, (c, _) in reversed(pages.items())}  # one shared browser counts as s1's
         pid_of = lambda want: next(p for p, k in family(first.pid).items() if k == want)
         survivors("gpu", lambda: os.kill(pid_of("gpu-process"), signal.SIGKILL))
         survivors("network", lambda: os.kill(pid_of("NetworkService"), signal.SIGKILL))
@@ -152,8 +153,9 @@ def shell(isolation, **config):
         raw.screen("after-switches")
 
         # The sidebar must follow a dragged Chrome window, and the next service must open there too.
-        w = order(chromes)[0]["b"]
-        tool("axmove", tool("front")[0]["pid"], w[0] + 60, w[1] + 60)
+        top = order(chromes)[0]
+        w = top["b"]
+        tool("axmove", top["pid"], w[0] + 60, w[1] + 60)
         time.sleep(0.6)
         side = [x for x in tool("windows", app.pid) if x["on"] and x["b"][2] == 72]
         raw.note("moved", window_was=w, window_now=order(chromes)[0]["b"], sidebar=[x["b"] for x in side])

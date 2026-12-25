@@ -57,6 +57,8 @@ final class Chrome {
             var status: Int32 = 0
             waitpid(self.pid, &status, 0)
             self.exitSource?.cancel(); self.reader?.cancel(); close(self.writeFD)
+            // Both numbers are reused by the next process and the next pipe.
+            self.pid = 0; self.writeFD = -1
             self.replies = [:]; self.buffer = Data()
             self.onExit(status)
         }
@@ -72,6 +74,7 @@ final class Chrome {
     }
 
     func send(_ method: String, _ params: [String: Any] = [:], session: String? = nil, _ reply: Reply? = nil) {
+        guard writeFD >= 0 else { return }
         let id = nextID
         nextID += 1
         if let reply { replies[id] = reply }
