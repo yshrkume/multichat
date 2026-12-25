@@ -56,3 +56,5 @@ ts	phase	decision	why	evidence	result
 2026-12-25T14:23:01Z	memory	5分以上隠す測定は途中で打ち切った	結論を出すのに足りる記録があり、親から打ち切りの指示があった	~/multichat-lab/b/mem/runs/soak2	負荷がなく終わったのは layout+raster 1回、background 2回、常駐 0回。漏れはどの回も 0
 2026-12-25T14:23:01Z	memory	ログイン画面のレイアウトには触らず、本体の画面だけで捨てる	パスワードを入れる画面にこちらのコードを効かせないという、これまでの決まりに合わせる	app/preload.js の atHome	ログイン前の5画面で --light の起動、表示、終了ができた
 2026-12-25T14:23:01Z	real	b/real は同じ名前、署名、データのまま作り直し、--light で設定だけを変えられるようにした	名前か署名が変わると、キーチェーンの項目を読めずログインが切れる	~/multichat-lab/b/runs/light-keep	テストページの Cookie、localStorage、IndexedDB は、前の .app、新しい .app の light、素の状態、前の .app の順に開いても残った
+2026-12-25T14:28:43Z	memory	隠れたまま読み直されたとき、通知だけが来たときも、もう一度捨てる	見直しで見つけた。未読の数が変わったときしか捨て直さず、そのほかでは戻ったままになっていた	~/multichat-lab/b/runs/reload-login	読み直しと通知のあと、どちらも捨て直した
+2026-12-25T14:28:43Z	memory	スクロールは、合成が画面に出せたコマを Chromium の記録から数えて比べた	1コマずつの画面の取り込みでは、落ちたコマと変化のないコマを区別できない	~/multichat-lab/b/mem/runs/scroll-gpu、scroll-cpu	各1回。GPU と CPU で差はない。電力は未確認
