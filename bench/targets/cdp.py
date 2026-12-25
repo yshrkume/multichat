@@ -22,8 +22,14 @@ def port(data_dir, timeout=30):
 
 
 def pages(number):
-    with urllib.request.urlopen(f"http://127.0.0.1:{number}/json", timeout=5) as reply:
-        return json.load(reply)
+    return json.loads(request(number, "list"))
+
+
+def request(number, action, method="GET"):
+    """list, new?<url>, activate/<id> or close/<id>."""
+    with urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{number}/json/{action}", method=method), timeout=5) as reply:
+        return reply.read()
 
 
 def _read(sock, size):

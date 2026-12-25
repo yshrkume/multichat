@@ -2,6 +2,7 @@
 """Start and stop the baseline targets, isolated from the owner's own apps.
 
   usage: bench/targets/target start NAME [--services test|real] [--policy active|throttled|suspended] [--debug]
+         bench/targets/target prepare NAME [--policy ...] [--urls URL...]
          bench/targets/target audit NAME [--services test|real]
          bench/targets/target stop NAME
          bench/targets/target copy-login FROM TO [--services test|real]
@@ -9,6 +10,8 @@
 
 NAME is ferdium-7.1.2, ferdium-7.2.3 or chrome. start prints JSON with the pid, the
 version and the data folder. It moves windows, so run it under scripts/machine-lock measure.
+prepare writes the settings of a start and stops there. bench/bench runs it before it
+launches the app itself. --urls replaces the addresses of the test services.
 copy-login gives the Ferdium TO the cookies and site data of the Ferdium FROM, so that one
 login serves both. TO keeps what it had in Partitions.previous.
 --debug opens a DevTools port on loopback. Do not measure with it.
@@ -71,6 +74,19 @@ LOCAL_TOKEN = ("eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJGZXJkaSBJbnRlcm5
                "LCJ1c2VySWQiOiIxIn0.9_TWFGp6HROv8Yg82Rt6i1-95jqWym40a-HmgrdMC6M")
 
 
+# chrome://discards is the only way to discard a tab on demand: Memory Saver waits at
+# least 2 hours, and Google Chrome no longer loads extensions from the command line.
+DISCARD_HIDDEN = """(async keep => {
+  const {DetailsProvider} = await import("chrome://discards/discards.mojom-webui.js");
+  const {LifecycleUnitDiscardReason} = await import("chrome://discards/lifecycle_unit_state.mojom-webui.js");
+  const provider = DetailsProvider.getRemote();
+  for (const tab of (await provider.getTabDiscardsInfo()).infos)
+    if (tab.tabUrl !== keep && !tab.tabUrl.startsWith("chrome:"))
+      await provider.discardById(tab.id, LifecycleUnitDiscardReason.PROACTIVE);
+  return (await provider.getTabDiscardsInfo()).infos.filter(tab => tab.discardCount).length;
+})"""
+
+
 def merge_json(path, change):
     try:
         with open(path) as file:
@@ -106,9 +122,12 @@ def nested(value, *keys):
 
 
 class Target:
-    def __init__(self, name, services="test"):
+    def __init__(self, name, services="test", urls=None):
         self.name = name
         self.services = services
+        self.list = SERVICES[services]
+        if urls:
+            self.list = [(f"S{n}", "franz-custom-website", url, {}) for n, url in enumerate(urls, 1)]
         self.home = os.path.join(LAB, name)
         self.data = os.path.join(self.home, "data", services)
         self.confined = False
@@ -212,8 +231,8 @@ class Target:
 
 
 class Ferdium(Target):
-    def __init__(self, name, services="test"):
-        super().__init__(name, services)
+    def __init__(self, name, services="test", urls=None):
+        super().__init__(name, services, urls)
         self.expected = name.removeprefix("ferdium-")
         self.app = ferdium_app(self.expected)
         self.executable = os.path.join(self.app, "Contents/MacOS/Ferdium")
@@ -236,7 +255,7 @@ class Ferdium(Target):
 
     def details(self):
         versions = {}
-        for _, recipe, _, _ in SERVICES[self.services]:
+        for _, recipe, _, _ in self.list:
             path = os.path.join(self.data, "recipes", recipe, "package.json")
             # The first start unpacks the recipes that ship inside the app.
             wait_for(lambda: os.path.exists(path), 30, f"{path} to appear")
@@ -268,14 +287,14 @@ class Ferdium(Target):
         shutil.copytree(self.ui_state, os.path.join(self.data, "Local Storage"))
         with sqlite3.connect(os.path.join(self.data, "server.sqlite")) as database:
             database.execute("DELETE FROM services")
-            for order, (name, recipe, url, extra) in enumerate(SERVICES[self.services]):
+            for order, (name, recipe, url, extra) in enumerate(self.list):
                 settings = {"name": name, "recipeId": recipe, "order": order, "isEnabled": True,
                             **extra, **service_settings}
                 if recipe == "franz-custom-website":
                     settings["customUrl"] = url
                 # The id names the service's cookie folder, so it is the same in every version.
                 database.execute("INSERT INTO services (serviceId, name, recipeId, settings) VALUES (?, ?, ?, ?)",
-                                 (str(uuid.uuid5(uuid.NAMESPACE_URL, url)), name, recipe, json.dumps(settings)))
+                                 (str(uuid.uuid5(uuid.NAMESPACE_URL, url.split("?")[0])), name, recipe, json.dumps(settings)))
 
     def log_in(self):
         """Choose "use Ferdium without an account" once and keep the window's state.
@@ -330,10 +349,33 @@ class Chrome(Target):
                 "--use-mock-keychain", "--window-position=100,60",
                 f"--window-size={CONTENT[0] + CHROME_FRAME[0]},{CONTENT[1] + CHROME_FRAME[1]}",
                 *CHROME_POLICIES[policy],
-                *[url for _, _, url, _ in SERVICES[self.services]]]
+                *[url for _, _, url, _ in self.list]]
 
     def details(self):
         return {}
+
+    def launch(self, policy, debug):
+        return super().launch(policy, debug or policy == "suspended")
+
+    def settle(self, policy):
+        if policy != "suspended":
+            return
+        number = cdp.port(self.data)
+        urls = [url for _, _, url, _ in self.list]
+
+        def tabs():
+            return [page for page in cdp.pages(number) if page["type"] == "page"]
+
+        wait_for(lambda: len(tabs()) >= len(urls) and
+                 all(cdp.evaluate(page, "document.readyState") == "complete" for page in tabs()), 60, "the tabs to load")
+        first = next(page for page in tabs() if page["url"].startswith(urls[0]))
+        tool = json.loads(cdp.request(number, "new?chrome://discards", "PUT"))
+        wait_for(lambda: cdp.evaluate(tool, "document.readyState") == "complete", 10, "chrome://discards")
+        discarded = cdp.evaluate(tool, f"{DISCARD_HIDDEN}({json.dumps(first['url'])})")
+        cdp.request(number, f"activate/{first['id']}")
+        cdp.request(number, f"close/{tool['id']}")
+        if discarded != len(urls) - 1:
+            sys.exit(f"target: discarded {discarded} tabs, expected {len(urls) - 1}")
 
     def prepare(self, policy):
         def local_state(state):
@@ -348,17 +390,18 @@ class Chrome(Target):
         merge_json(os.path.join(self.data, "Default", "Preferences"), preferences)
 
 
-def make(name, services="test"):
-    return Chrome(name, services) if name == "chrome" else Ferdium(name, services)
+def make(name, services="test", urls=None):
+    return (Chrome if name == "chrome" else Ferdium)(name, services, urls)
 
 
 def main():
     parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1])
-    parser.add_argument("action", choices=["start", "audit", "stop", "copy-login", "status"])
+    parser.add_argument("action", choices=["start", "prepare", "audit", "stop", "copy-login", "status"])
     parser.add_argument("name", nargs="?", choices=NAMES)
     parser.add_argument("to", nargs="?", choices=NAMES[:-1])
     parser.add_argument("--services", choices=SERVICES, default="test")
     parser.add_argument("--policy", choices=FERDIUM_POLICIES, default="active")
+    parser.add_argument("--urls", nargs="+")
     parser.add_argument("--debug", action="store_true")
     options = parser.parse_args()
     if options.action == "status":
@@ -367,6 +410,12 @@ def main():
         parser.error("NAME is missing")
     elif options.action == "stop":
         make(options.name).stop()
+    elif options.action == "prepare":
+        target = make(options.name, options.services, options.urls)
+        if running := target.pids():
+            sys.exit(f"target: {options.name} already runs as {running}")
+        target.prepare(options.policy)
+        print(json.dumps({"name": options.name, "version": target.version(), "policy": options.policy}))
     elif options.action == "copy-login":
         if not options.to or options.name == "chrome":
             parser.error("copy-login needs two Ferdium names")

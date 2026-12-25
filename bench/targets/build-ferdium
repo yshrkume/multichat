@@ -19,16 +19,20 @@ import tempfile
 import asar
 from common import LAB, RELEASES, bundle_id, ferdium_app
 
-# The setters become getters of the same length: a call that would write the owner's
-# state reads it instead. The Focus check is skipped because it asks for a permission,
-# and macOS puts the question in the name of whatever started the app.
+# Every edit keeps its length. Calls that write the owner's state become calls that read it
+# or do nothing. Calls that ask for a permission go away: the question stays on the owner's
+# screen, and macOS may put it in the name of whatever started the app.
 EDITS = {
-    "electron/ipc-api/dnd.js": [(b"if(!f.isMac){return false}", b"if( f.isMac){return false}")],
     "index.js": [(b".setAsDefaultProtocolClient(", b".isDefaultProtocolClient   (")],
     "enforce-macos-app-location.js": [(b".moveToApplicationsFolder(", b".isInApplicationsFolder  (")],
+    # Ferdium reads and adds login items through osascript. This program says nothing and
+    # succeeds, which Ferdium takes as "no login item".
+    "node_modules/applescript/lib/applescript.js": [(b'= "osascript"', b'= "/bin/test"')],
+    "electron/ipc-api/dnd.js": [(b"if(!f.isMac){return false}", b"if( f.isMac){return false}")],
+    "electron/macOSPermissions.js": [(call, b" " * len(call)) for call in (
+        b'.askForMediaAccess("camera")', b'.askForMediaAccess("microphone")')],
 }
-# Under the hardened runtime macOS refuses these without asking when the entitlement is
-# missing. apple-events is how Ferdium edits the login items.
+# A second line of defence for pages that ask for a camera or microphone.
 DROPPED = {
     "com.apple.security.automation.apple-events",
     "com.apple.security.device.audio-input",

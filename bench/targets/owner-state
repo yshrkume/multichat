@@ -58,8 +58,13 @@ def keychain_items():
                                  capture_output=True).returncode == 0 for name in names}
 
 
+def login_items():
+    script = 'tell application "System Events" to get {name, path} of every login item'
+    return subprocess.run(["osascript", "-ss", "-e", script], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def save(path):
-    state = {"files": {}, "processes": processes(), "keychain_items": keychain_items()}
+    state = {"files": {}, "processes": processes(), "keychain_items": keychain_items(), "login_items": login_items()}
     for group, roots in ROOTS.items():
         found = state["files"][group] = {}
         for root in roots:
@@ -79,7 +84,7 @@ def diff(before, after):
     with open(before) as a, open(after) as b:
         old, new = json.load(a), json.load(b)
     report = {key: "same" if old[key] == new[key] else {"before": old[key], "after": new[key]}
-              for key in ("processes", "handlers", "keychain_items")}
+              for key in ("processes", "handlers", "keychain_items", "login_items")}
     for group in ROOTS:
         was, now = old["files"][group], new["files"][group]
         changed = sorted(name for name in was.keys() | now.keys() if was.get(name) != now.get(name))
