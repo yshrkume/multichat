@@ -262,6 +262,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(self.line(rows, "合計"), "| 合計 footprint (MiB) | 負荷が高く測れない |")
         self.assertIn("負荷が高く測れない", self.line(rows, "切替 (ms) p95"))
         self.assertIn("負荷 2（mysqld 99%、node 60%）", self.line(rows, "外した回"))
+        self.assertIn("100（100–100、1 回）", self.line(report.without_noise(rows), "合計"))
 
     def test_a_run_cut_short_from_outside_is_left_out_and_measured_again(self):
         rows = self.attempt(0, 0, 900.0, touched=True) + self.attempt(1, 0, 800.0)[:1] + self.attempt(2, 0, 100.0) \

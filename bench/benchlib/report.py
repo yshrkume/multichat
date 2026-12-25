@@ -153,6 +153,12 @@ def conditions(records):
     return "\n".join(lines)
 
 
+def without_noise(records):
+    """For a comparison that was stopped early: the quiet runs so far count although others are still open."""
+    noisy = noisy_runs(records)
+    return [r for r in records if run_of(r) not in noisy]
+
+
 def memory_runs(records):
     """The good footprint rows of each target, smallest total first."""
     found = {}

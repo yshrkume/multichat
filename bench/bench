@@ -165,7 +165,11 @@ def void(options):
 
 
 def show_report(options):
-    print(report.markdown(report.load(os.path.join(options.folder, "records.jsonl")), options.against))
+    records = report.load(os.path.join(options.folder, "records.jsonl"))
+    if options.partial:
+        print(f"負荷で外した {len(report.noisy_runs(records))} 走を除き、静かだった回だけで集計した。測り直しは終わっていない。\n")
+        records = report.without_noise(records)
+    print(report.markdown(records, options.against))
 
 
 def memory(options):
@@ -238,6 +242,7 @@ def main():
     again = commands.add_parser("report")
     again.add_argument("folder")
     again.add_argument("--against", metavar="NAME", help="also print each footprint as a share of this target's")
+    again.add_argument("--partial", action="store_true", help="count the quiet runs of a target that still has noisy ones open")
     again.set_defaults(call=show_report)
     aside = commands.add_parser("void")
     aside.add_argument("folder")
