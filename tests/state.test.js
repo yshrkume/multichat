@@ -1,0 +1,87 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { load, save, add, move, label } = require('../app/state')
+const { startURL, navigation, allowed } = require('../app/services')
+
+function profile(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multichat-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+test('初回は5サービスを開き、Slack の設定がなければサインインに進む', t => {
+  const dir = profile(t)
+  const state = load(dir)
+  assert.equal(state.active, 'slack')
+  assert.deepEqual(state.items.map(item => item.id), ['slack', 'gmail', 'chatwork', 'discord', 'messenger'])
+  assert.deepEqual(state.items.map(startURL), [
+    'https://slack.com/signin', 'https://mail.google.com/', 'https://www.chatwork.com/',
+    'https://discord.com/app', 'https://www.facebook.com/messages/'
+  ])
+  fs.writeFileSync(path.join(dir, 'workspace.txt'), 'My-Team\n')
+  assert.equal(startURL(load(dir).items[0]), 'https://my-team.slack.com/')
+})
+
+test('別アカウントを移動しても番号と保存先、選択、窓の位置と大きさが残る', t => {
+  const dir = profile(t)
+  const state = load(dir)
+  const second = add(state, 'slack', 'team-2')
+  const third = add(state, 'slack')
+  assert.notEqual(second.id, 'slack')
+  assert.notEqual(second.id, third.id)
+  state.active = second.id
+  state.bounds = { x: -1280, y: 45, width: 1120, height: 800 }
+  move(state, third.id, 0)
+  move(state, 'slack', 6)
+  const expected = ['Slack 3', 'Gmail', 'Chatwork', 'Discord', 'Messenger', 'Slack 2', 'Slack']
+  assert.deepEqual(state.items.map(label), expected)
+  save(dir, state)
+  const restored = load(dir)
+  assert.deepEqual(restored, state)
+  assert.equal(startURL(restored.items[5]), 'https://team-2.slack.com/')
+})
+
+test('不正な追加と移動は無視し、保存先に任意のパスや重複IDを使わない', t => {
+  const dir = profile(t)
+  const state = load(dir)
+  add(state, 'constructor')
+  add(state, 'slack', 'example.com/')
+  move(state, 'gmail', -1)
+  move(state, 'gmail', 5)
+  move(state, 'missing', 1)
+  assert.deepEqual(state, load(dir))
+  save(dir, { items: [{ id: '../other', kind: 'gmail' }, ...state.items, ...state.items], active: '../other' })
+  assert.deepEqual(load(dir), state)
+  fs.writeFileSync(path.join(dir, 'state.json'), '{')
+  assert.deepEqual(load(dir), state)
+})
+
+test('認証中の別窓と本体への復帰、外部リンク、禁止スキームを区別する', () => {
+  const slack = 'https://app.slack.com/client/T1'
+  const login = 'https://team.slack.com/'
+  const outside = 'https://example.org/'
+  assert.equal(navigation('slack', login, outside, true), 'allow')
+  assert.equal(navigation('slack', login, slack, true), 'return')
+  assert.equal(navigation('slack', slack, 'https://files.slack.com/a', true), 'allow')
+  assert.equal(navigation('slack', slack, outside, true), 'external')
+  assert.equal(navigation('slack', slack, 'https://app.slack.com.example.org/', false), 'external')
+  assert.equal(navigation('gmail', 'https://mail.google.com/', 'https://accounts.google.com/', false), 'allow')
+  for (const url of ['slack://open', 'javascript:void(0)', 'file:///etc/', 'https://x@example.org/']) {
+    assert.equal(navigation('slack', login, url, true), 'deny')
+  }
+})
+
+test('通知と通話は本体の origin に限る', () => {
+  const origin = 'https://mail.google.com'
+  for (const permission of ['notifications', 'media', 'display-capture']) {
+    assert.equal(allowed(origin, permission, origin + '/mail/'), true)
+    assert.equal(allowed(origin, permission, 'https://accounts.google.com/'), false)
+    assert.equal(allowed(origin, permission, origin + '.example.org/'), false)
+  }
+  assert.equal(allowed(origin, 'openExternal', origin), false)
+})
