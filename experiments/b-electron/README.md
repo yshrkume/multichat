@@ -1,0 +1,42 @@
+# 試作 B: Electron と WebContentsView
+
+使い捨ての試作。結果は [evidence/proto-b/summary.md](../../evidence/proto-b/summary.md)、判断の理由は [docs/decisions/proto-b.tsv](../../docs/decisions/proto-b.tsv) にある。
+
+## 作る
+
+```sh
+cd experiments/b-electron && npm ci && cd ../..
+scripts/machine-lock build -- node experiments/b-electron/build.mjs
+```
+
+`build.mjs` は、`~/multichat-lab/b/dist/` に置いた公式の zip を SHASUMS256.txt と照合し、asar、fuse、hardened runtime、Developer ID 署名まで済ませた .app を作る。zip は Electron の GitHub Releases（v45.8.2 の `electron-v45.8.2-darwin-arm64.zip`）から取る。
+
+出力: `~/multichat-lab/b/build/multichat-proto-b-darwin-arm64/multichat-proto-b.app`
+
+## 動かす
+
+起動方法とログは [docs/prototypes.md](../../docs/prototypes.md) のとおり。
+
+```sh
+open -n ~/multichat-lab/b/build/multichat-proto-b-darwin-arm64/multichat-proto-b.app --args --config <config.json の絶対パス>
+```
+
+| `policy` | 裏のサービスの扱い |
+|---|---|
+| `active` | 読み込んだまま隠す。タイマーは絞らない。描画は止まる |
+| `throttled` | 読み込んだまま隠す。Chromium の既定どおりタイマーを絞る。描画は止まる |
+| `suspended` | View とページを破棄する。選んだときに読み直す |
+
+`active` の設定はプロセス全体に効くスイッチなので、サービスごとには切り替えられない。
+
+`probe`、`switches`、`webPreferences`、`timeout`、`keep`、`hidden` は探針だけが使う項目で、計測では渡さない。
+
+## 確かめる
+
+```sh
+swiftc -o ~/multichat-lab/b/bin/drive experiments/b-electron/probes/drive.swift # キー入力と窓の番号を扱う道具
+scripts/machine-lock measure -- experiments/b-electron/probes/contract active   # 取り決めのログが出るか
+scripts/machine-lock measure -- experiments/b-electron/probes/run crash         # 探針を1つ動かす
+```
+
+`contract` は `bench/serve` を使う。場所は環境変数 `SERVE` で渡す。出力は `~/multichat-lab/b/runs/<名前>/` に残る。
