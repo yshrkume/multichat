@@ -5,3 +5,9 @@ ts	phase	decision	why	evidence	result
 2026-12-25T02:15:04Z	safety	実 Chrome は自分が起動した PID だけを SIGKILL で終える	後始末の処理を走らせず、持ち主の通知を消さないため	probe/lib.py の Chrome.stop、App.swift の applicationShouldTerminate	以後の全計測に適用
 2026-12-25T03:39:13Z	incident	最初の計測で持ち主の Chrome の通知は消えていなかったと判断	計測中に com.google.Chrome の配信済み通知を消す要求がなく、終了後の 11:15:00 にも通知センターが同じ名義の通知を保持していた	log show（usernoted と NotificationCenter、11:12:30〜11:16:30）	影響なし。実 Chrome を SIGKILL で終える方針は続ける
 2026-12-25T03:39:13Z	frame	既定の Chrome を、専用の bundle identifier dev.yshrkume.multichat.proto-d.chrome を付けた Chrome for Testing の複製に変更	com.google.chrome.for.testing の通知権限が持ち主の環境で Denied だった。持ち主の設定を変えずに通知を試すため	log show の UNNotificationSettings、~/multichat-lab/d/cft/own	採用
+2026-12-25T05:31:04Z	frame	複製した Chrome の bundle identifier を proto-d.chrome から proto-d.browser に変えた	通知の許可画面で「許可しない」を誤って押し、同じ識別子では許可を取り直せない。部分一致をやめ、操作名の完全一致で押すように直した	probe/run.py の answer_prompt	採用。proto-d.chrome の拒否の設定はこの Mac に残る
+2026-12-25T05:31:04Z	frame	13:35:45〜14:13:39 に取った画面の結果を使わず、取り直した	別の試作が開いた macOS の共有ピッカーが残り、起動した窓が前面に来なかった。親の指示	evidence/raw/d/141853 以降	採用
+2026-12-25T05:31:04Z	isolation	既定の分け方を dataDir（サービスごとに Chrome を1つ）にする	profile と window は Chrome の本体が落ちると5つとも止まる。window は保存領域も共通になる	evidence/proto-d/summary.md の1	採用。プロセス数と footprint は3つの中で最大
+2026-12-25T05:31:04Z	notification	通知のクリックは、ページ側で受けて ProtoD がサービスを選び直す	Chrome に任せると dataDir では別のサービスが前に出た（3回中3回）	evidence/raw/d/131540、141853、141925	中継ありでは6回とも正しい窓が出た
+2026-12-25T05:31:04Z	safety	navigator.webdriver を隠す設定は試さない	自動操作の検出を避けることになる。Google がログインを止めるかどうかは、持ち主が立ち会って確かめる	support.google.com/accounts/answer/7675428	Google ログインは未検証
+2026-12-25T05:31:04Z	verdict	D の見送りを勧める	Dock と Mission Control で1つのアプリに見えない。エンジン更新を任せる利点は持ち主の Chrome と同じアプリを使うことから来ていて、通知の名義とリンクの行き先が混ざる。専用の Chrome にすると利点が消える	evidence/proto-d/summary.md	親と持ち主の判断を待つ

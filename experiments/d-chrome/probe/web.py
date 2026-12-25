@@ -139,6 +139,25 @@ def sites(brand="installed"):
             plain.stop()
 
 
+def automation(name="discord", rounds="3"):
+    """Does being driven over DevTools change what a real login page shows? Judged from the screen only.
+    Chrome reports navigator.webdriver=true for the pipe, and not for a fixed port."""
+    raw = Raw(f"automation-{name}")
+    port = PORT + 1
+    ways = {"no DevTools": [], "pipe": None, "fixed port": [f"--remote-debugging-port={port}"]}
+    for number in range(int(rounds)):
+        for way, flags in ways.items():
+            chrome = Chrome(fresh(f"auto-{name}-{number}"), [*(flags or []), "--window-position=300,100", "--window-size=1280,832", f"--app={SITES[name]}"],
+                            exe=CHROME, pipe=flags is None)
+            try:
+                time.sleep(15)
+                windows = [w for w in tool("windows", chrome.pid) if w["b"][3] > 300]
+                path = raw.screen(f"{number}-{way.replace(' ', '-')}", windows[0]["id"])
+                raw.note("round", number=number, way=way, png_kb=round(os.path.getsize(path) / 1024), title=windows[0]["name"])
+            finally:
+                chrome.stop()
+
+
 # --- 5. devices, files, input, windows --------------------------------------------------------
 
 def media():
@@ -174,6 +193,24 @@ def media():
         finally:
             chrome.stop()
     finally:
+        bench.stop()
+
+
+def share():
+    """A real capture of the screen, chosen by a switch instead of by hand. The frames stay inside the page."""
+    raw = Raw("share")
+    bench = Bench(raw)
+    grab = """navigator.mediaDevices.getDisplayMedia({video:true}).then(async s=>{const t=s.getVideoTracks()[0],v=document.createElement('video');
+    v.srcObject=s;v.muted=true;await v.play();let n=0;const tick=()=>{n++;v.requestVideoFrameCallback(tick)};v.requestVideoFrameCallback(tick);
+    await new Promise(r=>setTimeout(r,2000));const out=[t.label,t.readyState,v.videoWidth,v.videoHeight,n];t.stop();return out},e=>e.name+': '+e.message)"""
+    chrome, target, session = app_window("share", url("s1"), ["--auto-select-desktop-capture-source=Entire screen"])
+    try:
+        chrome.call("Browser.setPermission", permission={"name": "notifications"}, setting="granted", origin=url("s1")[:-1])
+        time.sleep(3)
+        raw.note("share", result=chrome.eval(session, grab, gesture=True, timeout=30))
+        raw.screen("after")
+    finally:
+        chrome.stop()
         bench.stop()
 
 
@@ -216,13 +253,16 @@ def typing():
         raw.screen("file-panel")
         # The panel runs in a system process, so these need real events.
         tool("key", 5, "cmd,shift", ours=[chrome.pid])
-        time.sleep(1)
+        time.sleep(1.5)
         tool("text", note, ours=[chrome.pid])
-        time.sleep(1)
-        tool("key", 36, ours=[chrome.pid])
         time.sleep(1.5)
+        raw.screen("file-panel-path")
         tool("key", 36, ours=[chrome.pid])
-        time.sleep(1.5)
+        time.sleep(2)
+        raw.screen("file-panel-chosen")
+        tool("key", 36, ours=[chrome.pid])
+        time.sleep(2)
+        raw.screen("file-panel-after")
         raw.note("upload", files=chrome.eval(session, "[...f.files].map(x=>[x.name,x.size])"))
 
         chrome.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=raw.dir)
@@ -474,7 +514,7 @@ def pwa(attribution=""):
                  changed=sorted(k for k in before.keys() & after.keys() if before[k] != after[k]))
 
 
-PROBES = {f.__name__.replace("_", "-"): f for f in (pwa, occlusion, sites, media, typing, windows, routing, upgrade, update_notice, owners)}
+PROBES = {f.__name__.replace("_", "-"): f for f in (pwa, occlusion, sites, automation, media, share, typing, windows, routing, upgrade, update_notice, owners)}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in PROBES:
