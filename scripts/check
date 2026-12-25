@@ -18,6 +18,9 @@ done >"$WORK/shell"
 tr '\n' '\0' <"$WORK/shell" | xargs -0 shellcheck
 echo "ok shellcheck"
 
+python3 -m unittest discover -s bench/targets/tests 2>"$WORK/targets-test" || { cat "$WORK/targets-test" >&2; exit 1; }
+echo "ok baseline targets: $(grep '^Ran' "$WORK/targets-test")"
+
 actionlint
 echo "ok actionlint"
 

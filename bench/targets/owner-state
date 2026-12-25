@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Show that running the targets left the owner's Ferdium and Chrome alone.
+
+  usage: bench/targets/owner-state save FILE
+         bench/targets/owner-state diff BEFORE AFTER
+
+Records sizes and modification times, never contents: the folders hold cookies.
+The owner's own apps keep writing while they run, so diff names what changed and
+which of the owner's processes were running to explain it.
+"""
+import json
+import os
+import subprocess
+import sys
+
+from owner import HOME, ROOTS
+
+OWNER_APPS = {
+    "ferdium": "/Applications/Ferdium.app/Contents/MacOS/Ferdium",
+    "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+}
+HANDLERS = """
+ObjC.import("AppKit");
+const w = $.NSWorkspace.sharedWorkspace, path = u => u.isNil() ? null : u.path.js;
+JSON.stringify({
+  "ferdium://": path(w.URLForApplicationToOpenURL($.NSURL.URLWithString("ferdium://x"))),
+  "https://": path(w.URLForApplicationToOpenURL($.NSURL.URLWithString("https://example.com"))),
+  "org.ferdium.ferdium-app": path(w.URLForApplicationWithBundleIdentifier("org.ferdium.ferdium-app")),
+})
+"""
+
+
+def files(root):
+    if os.path.isfile(root):
+        yield root
+    for folder, _, names in os.walk(root):
+        yield folder
+        for name in names:
+            yield os.path.join(folder, name)
+
+
+def processes():
+    """Every owner app that uses its default data folder, by app."""
+    out = subprocess.run(["ps", "-axwwo", "pid=,lstart=,command="], capture_output=True, text=True, check=True).stdout
+    found = {}
+    for line in out.splitlines():
+        pid, command = line.split(None, 1)
+        started, command = command[:24], command[24:].strip()
+        for app, executable in OWNER_APPS.items():
+            if command.startswith(executable) and "--user-data-dir" not in command:
+                found[app] = {"pid": int(pid), "started": started}
+    return found
+
+
+def keychain_items():
+    names = ["Ferdium Safe Storage", "Chrome Safe Storage"]
+    return {name: subprocess.run(["security", "find-generic-password", "-s", name],
+                                 capture_output=True).returncode == 0 for name in names}
+
+
+def login_items():
+    script = 'tell application "System Events" to get {name, path} of every login item'
+    return subprocess.run(["osascript", "-ss", "-e", script], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def save(path):
+    state = {"files": {}, "processes": processes(), "keychain_items": keychain_items(), "login_items": login_items()}
+    for group, roots in ROOTS.items():
+        found = state["files"][group] = {}
+        for root in roots:
+            for name in files(root):
+                try:
+                    info = os.lstat(name)
+                except FileNotFoundError:
+                    continue
+                found[name] = [info.st_size, info.st_mtime_ns]
+    out = subprocess.run(["osascript", "-l", "JavaScript", "-e", HANDLERS], capture_output=True, text=True, check=True)
+    state["handlers"] = json.loads(out.stdout)
+    with open(path, "w") as file:
+        json.dump(state, file)
+
+
+def diff(before, after):
+    with open(before) as a, open(after) as b:
+        old, new = json.load(a), json.load(b)
+    report = {key: "same" if old[key] == new[key] else {"before": old[key], "after": new[key]}
+              for key in ("processes", "handlers", "keychain_items", "login_items")}
+    for group in ROOTS:
+        was, now = old["files"][group], new["files"][group]
+        changed = sorted(name for name in was.keys() | now.keys() if was.get(name) != now.get(name))
+        report[group] = {"files": len(now), "changed": [name.replace(HOME, "~") for name in changed],
+                         "owner_app_running": group in old["processes"] or group in new["processes"]}
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["save"] and len(sys.argv) == 3:
+        save(sys.argv[2])
+    elif sys.argv[1:2] == ["diff"] and len(sys.argv) == 4:
+        diff(*sys.argv[2:])
+    else:
+        sys.exit(__doc__)
