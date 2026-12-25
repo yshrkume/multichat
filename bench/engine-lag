@@ -78,8 +78,10 @@ def plain(markup):
 
 # --- Chrome -----------------------------------------------------------------
 
-def blog_posts(src, since, until):
-    """Chrome Releases ブログのデスクトップ向けの告知。(安定版, 延長安定版) を返す。"""
+def blog_posts(src, since, until, strict_from):
+    """Chrome Releases ブログのデスクトップ向けの告知。(安定版, 延長安定版) を返す。
+
+    CVE を集計に使う strict_from 以降の告知に、読めない CVE が1件でもあれば止まる。"""
     stable, extended, seen = [], [], set()
     start = since
     while start < until:
@@ -109,8 +111,8 @@ def blog_posts(src, since, until):
                     r"\[\s*(\d{8,10})\s*\]\s*(Critical|High|Medium|Low)?\s*(CVE-\d+-\d+)", text):
                 cves[cve] = (bug, severity)
             missed = set(re.findall(r"CVE-\d+-\d+", text)) - set(cves)
-            if missed:
-                print(f"注意: {at:%F} {title}: 番号を読めない CVE {len(missed)} 件", file=sys.stderr)
+            if missed and at >= strict_from:
+                sys.exit(f"engine-lag: {at:%F} {title}: 番号を読めない CVE {sorted(missed)}")
             post = Post(at, ver(version.group()), cves)
             (extended if is_extended else stable).append(post)
         start = end
@@ -272,21 +274,29 @@ def apple_releases(src, since, until):
     return result
 
 
-def webkit_commits(src):
-    """公開リポジトリの main で、bug 番号が最初に現れたコミットの日時。"""
-    def produce():
-        repo = src.cache / "webkit.git"
-        if not repo.exists():
-            subprocess.run(["git", "clone", "-q", "--bare", "--filter=tree:0", "--single-branch", "-b", "main",
-                            "--shallow-since=2025-10-01", "https://github.com/WebKit/WebKit.git", str(repo)], check=True)
-        return subprocess.run(["git", "-C", str(repo), "log", "--reverse", "--format=%x01%cI%x02%B"],
-                              check=True, stdout=subprocess.PIPE).stdout
-    found = {}
-    for entry in src.keep("webkit-log.txt", produce).split("\x01")[1:]:
-        at, body = entry.split("\x02", 1)
-        for bug in re.findall(r"bugs\.webkit\.org/show_bug\.cgi\?id=(\d+)", body):
-            found.setdefault(bug, when(at))
-    return found
+def webkit_commits(src, until):
+    """公開リポジトリで bug 番号が最初に現れたコミットの日時。(main だけ, リリース枝も含む) を返す。"""
+    def index(*revisions):
+        def produce():
+            repo = src.cache / "webkit.git"
+            if not repo.exists():
+                subprocess.run(["git", "clone", "-q", "--bare", "--filter=tree:0",
+                                "https://github.com/WebKit/WebKit.git", str(repo)], check=True)
+            log = subprocess.run(["git", "-C", str(repo), "log", "-z", "--format=%cI%n%B", *revisions],
+                                 check=True, stdout=subprocess.PIPE).stdout.decode(errors="replace")
+            rows = set()
+            for entry in log.removesuffix("\0").split("\0"):
+                at, body = entry.split("\n", 1)
+                for bug in re.findall(r"bugs\.webkit\.org/show_bug\.cgi\?id=(\d+)", body):
+                    rows.add(f"{when(at).isoformat()}\t{bug}")
+            return "\n".join(sorted(rows)).encode()
+        found = {}
+        for row in src.keep(f"webkit-{revisions[0].strip('-')}.tsv", produce).splitlines():
+            at, bug = row.split("\t")
+            if when(at) < until:
+                found.setdefault(bug, when(at))
+        return found
+    return index("main"), index("--branches")
 
 
 # --- 集計 -------------------------------------------------------------------
@@ -348,7 +358,7 @@ def main():
     say(f"期間 {since:%Y-%m-%d} から {until:%Y-%m-%d %H:%M} UTC。日数は小数第1位まで。「以上」は未到達を含む下限。\n")
 
     # Chrome
-    posts, ext_posts = blog_posts(src, year, until)
+    posts, ext_posts = blog_posts(src, year, until, since)
     api = chrome_releases(src, "stable")
     window = [p for p in posts if p.at >= since]
     security = [p for p in window if p.cves]
@@ -512,19 +522,23 @@ def main():
     say("\nElectron に入った経路: " + "、".join(f"{k} {n} 件" for k, n in kinds.most_common()))
 
     # WebKit
-    commits = webkit_commits(src)
+    commits, anywhere = webkit_commits(src, until)
     releases = [r for r in apple_releases(src, year, until) if r[0] >= since]
-    rows, detail, pairs, unknown, late = [], [], [], 0, 0
+    rows, detail, pairs, committed, unknown, only_branch, late = [], [], [], [], 0, 0, 0
     for at, name, url, bugs, new in releases:
         # 日付しか分からないので、その日の 17:00 UTC（10:00 PDT）に出たとみなす
         shipped = at + dt.timedelta(hours=17)
         waits = []
         for bug in new:
+            detail.append((name, bug, *(stamp(c[bug]) if bug in c else "なし" for c in (commits, anywhere)),
+                           f"{days(anywhere[bug], shipped):.1f}" if bug in anywhere else "不明"))
+            if bug in anywhere:
+                committed.append((min(anywhere[bug], shipped), shipped))
             if bug not in commits:
-                unknown += 1
+                unknown += bug not in anywhere
+                only_branch += bug in anywhere
                 continue
             landed = commits[bug]
-            detail.append((name, bug, stamp(landed), f"{days(landed, shipped):.1f}"))
             if landed > shipped:
                 late += 1
                 landed = shipped
@@ -533,13 +547,14 @@ def main():
         rows.append((f"{at:%Y-%m-%d}", name, len(bugs), len(new), len(waits),
                      f"{statistics.median(waits):.1f}" if waits else "-", f"{max(waits):.1f}" if waits else "-", url))
     files["webkit.tsv"] = [("released", "name", "webkit_bugs", "new_bugs", "found_upstream", "median_days", "worst_days", "url")] + rows
-    files["webkit-bugs.tsv"] = [("name", "bug", "first_commit_on_main", "days_to_release")] + detail
+    files["webkit-bugs.tsv"] = [("name", "bug", "first_commit_on_main", "first_commit_anywhere", "days_from_first_commit")] + detail
     say("\n## WebKit（公開リポジトリの main に入ってから macOS の更新まで）\n")
     say(table(("公開日", "更新", "WebKit の bug", "うち初出", "main で見つかった", "中央値", "最悪", "一次資料"), rows))
-    say(f"\nmain に見つからない bug {unknown} 件（除外）。配布より後に main へ出た bug {late} 件（0 日として算入）。")
+    say(f"\nmain にない bug は、リリース枝だけにある {only_branch} 件と、どの枝にもない {unknown} 件（除外）。配布より後に main へ出た bug {late} 件（0 日として算入）。")
     public = [(a, b) for a, b in pairs if a < b]
     add("WebKit: main → macOS（すべて）", pairs)
     add("WebKit: main → macOS（配布より先に公開されていた修正だけ）", public)
+    add("WebKit: 最初のコミット（枝を含む） → macOS", committed)
     webkit_days = [r[0] for r in releases if r[3]]
     gaps = [days(a, b) for a, b in zip(webkit_days, webkit_days[1:])]
     say(f"WebKit の修正を含む macOS の更新 {len(webkit_days)} 回。間隔は中央値 {statistics.median(gaps):.0f} 日、最長 {max(gaps):.0f} 日。")
