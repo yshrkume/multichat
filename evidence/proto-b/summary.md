@@ -191,7 +191,7 @@ UA は既定のまま。何も入力していない。
 - 探針が消失に気づけることも確かめた。同じ版で fuse を on から off に変えると、Cookie だけが全部消えた。**一度 on で出したら、off に戻してはいけない。**
 - 有効期限のない Cookie は試していない。Electron はこれを保存しない設定なので（`persist_session_cookies = false`）、版に関係なく終了で消える。
 
-**C で切れて B で残る理由**は、ソースで確かめた。
+**C で切れて B で残る理由**を、ソースを読み比べて調べた。C の .app を動かして確かめてはいない。
 
 - 切れる原因は、Chromium の変更 [c7ee20cc2303](https://github.com/chromium/chromium/commit/c7ee20cc2303)（2026-10-20、「Use alternate key for non-default user data dirs」）と見ている。既定でないデータフォルダで動くと、`v10` の鍵を使えなくし、材料の違う `v11` の鍵に替える。比べた版では、156 になく、158 と 160 にある。C の記録とも合う。
 - この処理は Chrome 本体のコード（`chrome/browser/browser_process_impl.cc`）にある。Electron は自前の `BrowserProcessImpl` を使い、45.8.2 でも 46.0.0-beta.8 でも `v10` の鍵を同じ作り方で渡す。
@@ -199,8 +199,8 @@ UA は既定のまま。何も入力していない。
 
 **この変更が Electron に入る予定は、見つからなかった**（2026-12-25 に確認）。
 
-- electron/electron の main（54b8578b4db6、Chromium 162.0.8224.0）も、`v10` の鍵を渡すコードのまま。Chromium のパッチにも、この変更に当たるものはない。
-- issue と PR を、機能名（`KeychainKeyProviderUserDataDirProtection`）、クラス名、元の変更の番号（8603400）で探し、該当は 0 件だった。
+- electron/electron の main（54b8578b4db6、Chromium 162.0.8224.0）も、`v10` の鍵を渡すコードのまま。46.0.0-beta.8 のソースと Chromium 用のパッチにも、この変更の機能名は出てこない。
+- issue と PR を、機能名（`KeychainKeyProviderUserDataDirProtection`）、追加されたクラスの名前（`UnavailableKeyProvider`）、元の変更の番号（8603400）で探し、該当は 0 件だった。
 - 予定がないと言い切れるわけではない。Electron が Chrome 側に合わせると、同じように切れる。localStorage と IndexedDB の移行も、これから on になりうる。系列を上げる前に毎回 `probes/upgrade` を通す。
 
 残ったので、旧版で読んで新版へ渡す仕組みは作っていない。
