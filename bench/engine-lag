@@ -335,6 +335,8 @@ def main():
     parser.add_argument("--out")
     args = parser.parse_args()
     until = when(args.until)
+    if until > dt.datetime.now(UTC):
+        parser.error("--until に未来は指定できない")
     since = until - dt.timedelta(days=183)
     year = until - dt.timedelta(days=365)
     src = Source(args.cache)

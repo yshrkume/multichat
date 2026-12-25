@@ -9,3 +9,4 @@ ts	phase	decision	why	evidence	result
 2026-12-25T02:15:17Z	verify	空の保存先から取り直して、出力が全ファイル一致した。個別の取り込み3件は Electron のタグの中身も見た	保存済みのデータに頼った結果でないと示すため	bench/engine-lag --until 2026-12-25T03:00:00Z	一致。CVE-2026-119271、148117、147970 の番号がパッチにある
 2026-12-25T02:15:17Z	criterion	合格基準の読み方は決めず、厳しい読み（Chrome 安定版と同じ版以上）と配布元の最新の両方を出す	基準を緩めてよいのは持ち主だけ	docs/research/engine-updates.md の合格基準の節	持ち主への質問1つ
 2026-12-25T02:15:17Z	scope	記録を別のモデルに見せる確認はしなかった	子スレッドは別のエージェントを起動しない決まり	brief-common.md	未実施
+2026-12-25T02:40:51Z	fix	集計の終点を 03:00 UTC から 02:00 UTC に直し、未来の --until を拒むようにした	取得した 02:14 ごろより先の時刻を指定していて、未到達の経過日数が最大 0.1 日長く出ていた	bench/engine-lag、evidence/engine-lag/summary.md	Electron の最悪が 51.3 日以上から 51.2 日以上に変わった。ほかの結論は同じ
