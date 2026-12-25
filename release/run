@@ -93,7 +93,7 @@ def build(update, verify, dry):
             source.replace(archive)
         subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=HERE, check=True)
         subprocess.run(["node", HERE / "build.mjs", stage, version, name, bundle],
-                       env={**os.environ, "DEBUG": ""}, check=True)
+                       env={**os.environ, "DEBUG": "", "TMPDIR": str(stage)}, check=True)
         app = stage / f"{name}-darwin-arm64" / f"{name}.app"
         if check(app, bundle) != version:
             sys.exit("Electron の版が一致しません")

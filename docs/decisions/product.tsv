@@ -1,3 +1,4 @@
 ts	phase	decision	why	evidence	result
 2026-12-25T14:30:02Z	product	Electron 版を試作から分ける	本人の方式決定とログイン領域の分離	docs/brief.md	製品版のプロファイルに試作の認証情報はコピーしない
 2026-12-25T14:30:02Z	verification	検証用のコピーでのみサービスを模擬する	認証や送信なしで復旧と永続化を繰り返し検証するため	tests/journey.js	配布対象の app/ にテスト入口を含めない
+2026-12-25T14:39:35Z	build	packager の TMPDIR をビルドごとに分離	検証版と製品版が同じ一時テンプレートを消して同時に失敗した	release/run	両方を同時に作り直して署名とバージョンの照合に成功
