@@ -1,5 +1,8 @@
 """The checks that keep the owner's apps safe: python3 -m unittest discover -s bench/targets/tests"""
+import glob
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import struct
@@ -8,9 +11,14 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TARGETS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, TARGETS)
 import asar
 import owner
+
+loader = importlib.machinery.SourceFileLoader("target", os.path.join(TARGETS, "target"))
+target = importlib.util.module_from_spec(importlib.util.spec_from_loader("target", loader))
+loader.exec_module(target)
 
 
 def write_asar(path, files):
@@ -70,6 +78,28 @@ class KillProfile(unittest.TestCase):
                 self.assertEqual(subprocess.run(["sandbox-exec", "-p", profile, *command]).returncode, -9)
             self.assertEqual(subprocess.run(["sandbox-exec", "-p", profile, "/bin/ls", folder],
                                             capture_output=True).returncode, 0)
+
+
+class BenchSettings(unittest.TestCase):
+    """bench/bench launches the apps itself, so its settings must isolate them the way target does."""
+
+    def test_same_launch(self):
+        paths = glob.glob(os.path.join(TARGETS, "ferdium-*.json")) + glob.glob(os.path.join(TARGETS, "chrome*.json"))
+        self.assertEqual(len(paths), 8)
+        for path in paths:
+            with open(path) as file:
+                text = file.read()
+            data = json.loads(text)["dataDir"]
+            settings = json.loads(text.replace("{dataDir}", os.path.expanduser(data)))
+            _, _, name, _, policy, *_ = settings["prepare"]
+            app = target.make(name)
+            with self.subTest(settings["name"]):
+                self.assertEqual(settings["name"], name if policy == "active" else f"{name}-{policy}")
+                self.assertEqual(os.path.expanduser(settings["app"]), app.app)
+                self.assertEqual(os.path.expanduser(data), app.data)
+                self.assertEqual(settings["env"], app.environment())
+                self.assertEqual([a for a in settings.get("args", []) if a != "{urls}"],
+                                 [a for a in app.arguments(policy) if not a.startswith("http")])
 
 
 if __name__ == "__main__":

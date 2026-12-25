@@ -1,0 +1,7 @@
+{
+  "name": "ferdium-7.1.2-throttled",
+  "app": "~/multichat-lab/ferdium-7.1.2/Applications/Ferdium.app",
+  "dataDir": "~/multichat-lab/ferdium-7.1.2/data/test",
+  "env": {"FERDIUM_APPDATA_DIR": "{dataDir}"},
+  "prepare": ["bench/targets/target", "prepare", "ferdium-7.1.2", "--policy", "throttled", "--urls", "{urls}"]
+}
