@@ -1,6 +1,8 @@
 #!/bin/sh
 # 持ち主が5つのサービスのログインを試すための入口。~/multichat-lab/b/real/open に置いて使う（README）。
 #   open            5つを並べた窓を前面に出す。起動済みなら前面に出すだけ
+#   open --light    同じデータを、メモリを減らす設定で開く（evidence/proto-b/memory.md）
+#   open --memory   いまのメモリ（MiB）をサービスごとに出し、memory.tsv に1行足す
 #   open --status   PID、版、送った UA、サービスごとの未読と通知の件数
 #   open --quit     自分が起動した分だけを正常に終了する
 set -eu
@@ -21,26 +23,31 @@ running() {
   esac
 }
 
+mode() { jq -r 'if .memory then "light" else "plain" end' "$here/config.json"; }
+
 case ${1:-} in
-  "")
+  "" | --light)
+    if [ "${1:-}" = --light ]; then want=light; else want=plain; fi
+    if running "$here" && [ "$(mode)" != "$want" ]; then echo "いまは $(mode) で開いている。先に $here/open --quit で閉じる" >&2; exit 1; fi
     # 同じデータを使うので、2つは同時に開けない。開くと Gmail だけの窓が前に出てしまう。
     if running "$gmail"; then echo "Gmail だけの窓が開いている。先に $gmail/open --quit で閉じる" >&2; exit 1; fi
     [ -d "$gmail/data" ] || { echo "$gmail/data がない" >&2; exit 1; }
     team=$(jq -er '.slackTeam | select(test("^[a-z0-9-]+$"))' "$HOME/multichat-lab/services.json") ||
       { echo "$HOME/multichat-lab/services.json の slackTeam を読めない" >&2; exit 1; }
     chmod 700 "$here"
-    jq -n --arg dir "$here" --arg data "$gmail/data" --arg team "$team" '{dataDir: $data, log: "\($dir)/events.jsonl", status: "\($dir)/status.json",
+    jq -n --arg dir "$here" --arg data "$gmail/data" --arg team "$team" --arg want "$want" '{dataDir: $data, log: "\($dir)/events.jsonl", status: "\($dir)/status.json",
       private: true, policy: "active", size: [1240, 760], services: [
         {id: "slack", name: "Slack", url: "https://\($team).slack.com/"},
         {id: "gmail", name: "Gmail", url: "https://mail.google.com/"},
         {id: "chatwork", name: "Chatwork", url: "https://www.chatwork.com/"},
         {id: "discord", name: "Discord", url: "https://discord.com/app"},
-        {id: "messenger", name: "Messenger", url: "https://www.facebook.com/messages/"}]}' >"$here/config.json"
+        {id: "messenger", name: "Messenger", url: "https://www.facebook.com/messages/"}]}
+      + if $want == "light" then {memory: {trim: 10, layout: true}, switches: {"disable-gpu-rasterization": ""}} else {} end' >"$here/config.json"
     exec /usr/bin/open -n "$app" --args --config "$here/config.json"
     ;;
   --status)
     running "$here" || { echo "停止中"; exit 1; }
-    echo "起動中"
+    echo "起動中（$(mode)）"
     cat "$status"
     # 最後に起動してからの分。「裏」は、別のサービスを見ているあいだに届いたもの。
     jq -rs --slurpfile config "$here/config.json" '
@@ -51,6 +58,10 @@ case ${1:-} in
         if $u == null then "読めていない" elif $u.count == 0 and $u.mark then "印だけ" else "\($u.count)" end;
       "\($id): 読み込み \(map(select(.event == "loaded")) | length) 回、未読 題名 \(last_of("unread")) / バッジ \(last_of("badge"))（裏で付いた \($unread | map(select(.hidden and (.count > 0 or .mark))) | length) 回）、通知 \($sent | length) 件（裏 \($sent | map(select(.hidden)) | length) 件）"' "$log"
     ;;
+  --memory)
+    running "$here" || { echo "停止中"; exit 1; }
+    exec "$here/memory" "$pid" "$(mode)"
+    ;;
   --quit)
     running "$here" || { echo "停止中"; exit 0; }
     kill -TERM "$pid"
@@ -58,5 +69,5 @@ case ${1:-} in
     echo "10 秒たっても終わらない（PID $pid）" >&2
     exit 1
     ;;
-  *) echo "usage: open [--status | --quit]" >&2; exit 2 ;;
+  *) echo "usage: open [--light | --memory | --status | --quit]" >&2; exit 2 ;;
 esac

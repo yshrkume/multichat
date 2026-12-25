@@ -49,3 +49,18 @@ ts	phase	decision	why	evidence	result
 2026-12-25T08:45:33Z	real	持ち主のデータで開くのは1回だけにし、Gmail の画面はぼかして残し、元の画像は消した	受信トレイには他人のメールが映る	~/multichat-lab/b/runs/real-first/gmail-blurred.png	入り直しなしで受信トレイが出た。未読の題名が読めたかは分からなかったので、0と読めたときも記録するように直した
 2026-12-25T09:25:56Z	real	本体の画面から移ってよいのは、本体の origin と、サービスごとに書いたログイン画面だけにした。転送の先も同じ決まりで見る	自動レビューの指摘。同じサイトなら通す作りでは、同じ窓で www.google.com/url や l.facebook.com へ移るリンクが、外部のページをアプリの中に開いてしまう	app/services.js の login、probes/real.js、~/multichat-lab/b/runs/real-pages	直した。中継と転送の4つの形がすべて既定のブラウザに渡った
 2026-12-25T09:25:56Z	real	サービス名も数も印もない題名は、未読が分からないとして前の数を残す	自動レビューの指摘。どの題名も0と読むと、題名の形が違うことに気づけない。新着のときに別の文と交互に変わる題名でも、数が消えなくなる	app/services.js の reader	直した。0に戻すのを3秒待つ処理は要らなくなったので消した
+2026-12-25T14:23:01Z	memory	採る案は、レイアウトを捨てることと、ページの描画を CPU に移すことの組み合わせにした	内訳では、重いページの6割が Blink のヒープで、GPU の半分が描画用のメモリだった。どちらもページと WebSocket を止めずに減らせる	~/multichat-lab/b/mem/runs/breakdown、full2、evidence/proto-b/memory.md	1153 から 630 MiB。20 通×3回の漏れは 0
+2026-12-25T14:23:01Z	memory	レイアウトは display:none を入れて elementFromPoint(0,0) を呼び、同じ処理の中で元に戻して捨てる	寸法を読むだけだと、前のレイアウトを描画の側が持ち続け、部品が 40,051 個残った。同じ処理の中で戻すので、ページのコードは途中の状態を見ない	~/multichat-lab/b/mem/runs/twice、force、retain	部品は 52,056 個から2個。1ページ 185 から約 88 MiB
+2026-12-25T14:23:01Z	memory	切替の計測値 51ms を、目安に届いた証拠として扱わない	ページの中で測ると、新しい1コマのレイアウトが終わるまで 117〜123ms かかる。計測は保存された前の画面を見ていると考えられる	~/multichat-lab/b/mem/runs/show	目安の判定を「届いたとは言えない」にした
+2026-12-25T14:23:01Z	memory	凍結、破棄して定期的に起こす、V8 の設定、View を外す、GC だけ、は採らない	凍結は減らずに通知が約 30 秒遅れ、破棄は 60 通中 48 通を漏らした。残りは差が誤差の範囲か、増えた	~/multichat-lab/b/mem/runs/quick1、full2	測定した表に残した
+2026-12-25T14:23:01Z	memory	5分以上隠す測定は途中で打ち切った	結論を出すのに足りる記録があり、親から打ち切りの指示があった	~/multichat-lab/b/mem/runs/soak2	負荷がなく終わったのは layout+raster 1回、background 2回、常駐 0回。漏れはどの回も 0
+2026-12-25T14:23:01Z	memory	ログイン画面のレイアウトには触らず、本体の画面だけで捨てる	パスワードを入れる画面にこちらのコードを効かせないという、これまでの決まりに合わせる	app/preload.js の atHome	ログイン前の5画面で --light の起動、表示、終了ができた
+2026-12-25T14:23:01Z	real	b/real は同じ名前、署名、データのまま作り直し、--light で設定だけを変えられるようにした	名前か署名が変わると、キーチェーンの項目を読めずログインが切れる	~/multichat-lab/b/runs/light-keep	テストページの Cookie、localStorage、IndexedDB は、前の .app、新しい .app の light、素の状態、前の .app の順に開いても残った
+2026-12-25T14:28:43Z	memory	隠れたまま読み直されたとき、通知だけが来たときも、もう一度捨てる	見直しで見つけた。未読の数が変わったときしか捨て直さず、そのほかでは戻ったままになっていた	~/multichat-lab/b/runs/reload-login	読み直しと通知のあと、どちらも捨て直した
+2026-12-25T14:28:43Z	memory	スクロールは、合成が画面に出せたコマを Chromium の記録から数えて比べた	1コマずつの画面の取り込みでは、落ちたコマと変化のないコマを区別できない	~/multichat-lab/b/mem/runs/scroll-gpu、scroll-cpu	各1回。GPU と CPU で差はない。電力は未確認
+2026-12-25T14:36:13Z	review	通知の漏れは、macOS の記録に受け取りと配達が両方あるものだけを届いたと数える	自動レビューの指摘。アプリの show は macOS が配達しなくても出る。full2 と soak2 は、消える前に書き出した usernoted の記録と1通ずつ照合して数え直した	~/multichat-lab/b/mem/runs/oslog、full2-recounted、soak2-recounted	漏れの数は同じ（layout+raster 0/60 と 0/200、keep1-wake 48/60）。遅れの最大は 124.3 から 123.1ms に変わった
+2026-12-25T14:36:13Z	review	GPU の列はネットワークの Helper を数えているという指摘は退けた	Electron の GPU プロセスは Helper (GPU) ではなく Helper の名前で動く。--type=gpu-process の PID で確かめた。候補がないときに落ちる点だけ直した	~/multichat-lab/b/mem/runs/full2-recounted	GPU の列は 184 と 51 MiB で、指摘の約 10 MiB ではない
+2026-12-25T14:36:13Z	review	open --memory は bench と同じ決まりでプロセスを集め、1つでも読めなければ記録せずに失敗する	自動レビューの指摘。抜けた描画プロセスのぶん、少ない合計が残っていた	real-memory、~/multichat-lab/b/real-test	偽のプロセスの木で、全部読める場合、ページがない場合、読み込み前、1つ読めない場合を確かめた
+2026-12-25T14:36:13Z	review	診断用の権限は multichat-proto-b にしか付けられないようにした	自動レビューの指摘。本物のログインを入れる .app に付くと、ほかのプロセスがメモリを読める	build.mjs	multichat-b-login では作る前に止まる
+2026-12-25T14:36:13Z	review	trimLater は、取り消したタイマーを集合からも消す	独立レビューの指摘。隠れたまま通知が来るたびに、取り消したタイマーが残っていた	app/memory.js	通知 1000 回のあとの数が 1001 から 1 になった
+2026-12-25T14:36:13Z	review	'--soak の既定を、実際に測った 330 秒と1サービス 20 通に合わせた	独立レビューの指摘。既定は 40 秒と4通で、README と記録の説明に合わなかった。soak2 は引数で 330 と 20 を渡していた	memory/measure	引数なしの --soak で 330、20、20 になる

@@ -1,0 +1,7 @@
+{
+  "name": "resident",
+  "app": "~/multichat-lab/b/mem/2/app/multichat-proto-b-darwin-arm64/multichat-proto-b.app",
+  "dataDir": "~/multichat-lab/b/mem/data/resident",
+  "config": {"policy": "active"},
+  "args": ["--config", "{config}"]
+}

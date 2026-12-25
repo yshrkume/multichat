@@ -16,6 +16,9 @@ const NAME = process.env.APP_NAME ?? 'multichat-proto-b'
 const ZIP_DIR = process.env.ZIP_DIR ?? path.join(homedir(), 'multichat-lab/b/dist')
 const OUT = process.env.OUT ?? path.join(homedir(), 'multichat-lab/b/build')
 const COOKIE_ENCRYPTION = process.env.COOKIE_ENCRYPTION !== '0'
+const ENTITLEMENTS = process.env.ENTITLEMENTS // vmmap で中を見るときだけ memory/diagnose.plist を渡す
+// 診断用の権限が付くと、同じユーザーのほかのプロセスが中のメモリを読める。本物のログインを入れる .app には付けない。
+if (ENTITLEMENTS && NAME !== 'multichat-proto-b') throw new Error('ENTITLEMENTS は、テストページだけを開く multichat-proto-b にしか使えない')
 const here = import.meta.dirname
 
 const zip = `electron-v${ELECTRON}-darwin-arm64.zip`
@@ -52,7 +55,7 @@ await flipFuses(app, {
 })
 await sign({
   app, identity: 'Developer ID Application: Yasuhiro Kume (PA6YASKM84)',
-  optionsForFile: () => ({ hardenedRuntime: true, entitlements: path.join(here, 'entitlements.plist') })
+  optionsForFile: () => ({ hardenedRuntime: true, entitlements: ENTITLEMENTS ?? path.join(here, 'entitlements.plist') })
 })
 execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' })
 console.log(app)
