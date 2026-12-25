@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Build a copy of an official Ferdium release that cannot touch the owner's Ferdium.
+
+  usage: bench/targets/build-ferdium 7.1.2|7.2.3
+
+Reads   ~/multichat-lab/ferdium-<version>/Ferdium-mac-<version>-arm64.dmg
+Writes  ~/multichat-lab/ferdium-<version>/Applications/Ferdium.app and build.json
+
+bench/targets/README.md says what is changed and why.
+"""
+import hashlib
+import json
+import os
+import plistlib
+import subprocess
+import sys
+import tempfile
+
+import asar
+from common import LAB, RELEASES, bundle_id, ferdium_app
+
+# Every edit keeps its length. Calls that write the owner's state become calls that read it
+# or do nothing. Calls that ask for a permission go away: the question stays on the owner's
+# screen, and macOS may put it in the name of whatever started the app.
+EDITS = {
+    "index.js": [(b".setAsDefaultProtocolClient(", b".isDefaultProtocolClient   (")],
+    "enforce-macos-app-location.js": [(b".moveToApplicationsFolder(", b".isInApplicationsFolder  (")],
+    # Ferdium reads and adds login items through osascript. This program says nothing and
+    # succeeds, which Ferdium takes as "no login item".
+    "node_modules/applescript/lib/applescript.js": [(b'= "osascript"', b'= "/bin/test"')],
+    "electron/ipc-api/dnd.js": [(b"if(!f.isMac){return false}", b"if( f.isMac){return false}")],
+    "electron/macOSPermissions.js": [(call, b" " * len(call)) for call in (
+        b'.askForMediaAccess("camera")', b'.askForMediaAccess("microphone")')],
+}
+# A second line of defence for pages that ask for a camera or microphone.
+DROPPED = {
+    "com.apple.security.automation.apple-events",
+    "com.apple.security.device.audio-input",
+    "com.apple.security.device.camera",
+    "com.apple.security.device.microphone",
+}
+HELPERS = ["", " (GPU)", " (Plugin)", " (Renderer)"]
+
+
+def run(*command, **options):
+    return subprocess.run(command, check=True, **options)
+
+
+def sha256(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def edit_plist(path, change):
+    with open(path, "rb") as file:
+        plist = plistlib.load(file)
+    change(plist)
+    with open(path, "wb") as file:
+        plistlib.dump(plist, file)
+
+
+def entitlements(bundle):
+    out = run("codesign", "-d", "--entitlements", "-", "--xml", bundle, capture_output=True).stdout
+    return {key: value for key, value in plistlib.loads(out).items() if key not in DROPPED}
+
+
+def sign(bundle, granted, work):
+    path = os.path.join(work, "entitlements.plist")
+    with open(path, "wb") as file:
+        plistlib.dump(granted, file)
+    run("codesign", "--force", "--sign", "-", "--options", "runtime", "--entitlements", path, bundle)
+
+
+def build(version):
+    home = os.path.join(LAB, f"ferdium-{version}")
+    dmg = os.path.join(home, f"Ferdium-mac-{version}-arm64.dmg")
+    if sha256(dmg) != RELEASES[version]:
+        sys.exit(f"build-ferdium: {dmg} does not match the published sha256")
+    app = ferdium_app(version)
+    os.makedirs(os.path.dirname(app), exist_ok=True)
+
+    with tempfile.TemporaryDirectory(dir=home) as work:
+        # Not named .app until it is finished: LaunchServices registers every .app it
+        # sees, and the original claims the owner's bundle identifier and ferdium://.
+        stage = os.path.join(work, "stage")
+        mount = os.path.join(work, "mount")
+        os.mkdir(mount)
+        run("hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", mount, dmg)
+        try:
+            original = os.path.join(mount, "Ferdium.app")
+            run("codesign", "--verify", "--deep", "--strict", original)
+            run("spctl", "--assess", "--type", "execute", original)
+            run("ditto", "--noqtn", original, stage)
+        finally:
+            run("hdiutil", "detach", "-quiet", mount)
+
+        contents = os.path.join(stage, "Contents")
+        helpers = [os.path.join(contents, "Frameworks", f"Ferdium Helper{h}.app") for h in HELPERS]
+        granted = {bundle: entitlements(bundle) for bundle in [*helpers, stage]}
+        header = asar.patch(os.path.join(contents, "Resources", "app.asar"), EDITS)
+        os.remove(os.path.join(contents, "Resources", "app-update.yml"))
+
+        def main_plist(plist):
+            if plist["CFBundleShortVersionString"] != version:
+                sys.exit(f"build-ferdium: the dmg holds {plist['CFBundleShortVersionString']}")
+            plist["CFBundleIdentifier"] = bundle_id(version)
+            plist["CFBundleDisplayName"] = f"Ferdium {version} (multichat-lab)"
+            del plist["CFBundleURLTypes"]
+            plist["ElectronAsarIntegrity"]["Resources/app.asar"]["hash"] = header
+            # Opened by hand or from a notification, it must still stay out of
+            # ~/Library/Application Support/Ferdium.
+            plist["LSEnvironment"]["FERDIUM_APPDATA_DIR"] = os.path.join(home, "data", "test")
+
+        def helper_plist(plist):
+            suffix = plist["CFBundleIdentifier"].removeprefix("org.ferdium.ferdium-app")
+            plist["CFBundleIdentifier"] = bundle_id(version) + suffix
+
+        edit_plist(os.path.join(contents, "Info.plist"), main_plist)
+        for helper in helpers:
+            edit_plist(os.path.join(helper, "Contents", "Info.plist"), helper_plist)
+            sign(helper, granted[helper], work)
+        sign(stage, granted[stage], work)
+        run("codesign", "--verify", "--deep", "--strict", stage)
+        if os.path.exists(app):
+            os.rename(app, os.path.join(work, "replaced"))
+        os.rename(stage, app)
+
+    with open(os.path.join(home, "build.json"), "w") as file:
+        json.dump({
+            "version": version,
+            "dmg_sha256": RELEASES[version],
+            "bundle_id": bundle_id(version),
+            "edits": {name: [[old.decode(), new.decode()] for old, new in pairs] for name, pairs in EDITS.items()},
+            "dropped_entitlements": sorted(DROPPED),
+        }, file, indent=2)
+    print(app)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in RELEASES:
+        sys.exit(__doc__)
+    build(sys.argv[1])
