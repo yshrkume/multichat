@@ -3,6 +3,7 @@
 const { app, BaseWindow, BrowserWindow, Menu, Notification, WebContentsView, ipcMain, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
+const rules = require('./services')
 
 const at = process.argv.indexOf('--config')
 if (at < 0) { console.error('usage: --config <config.json>'); app.exit(2) }
@@ -12,12 +13,10 @@ const policy = config.policy ?? 'active'
 const logFd = fs.openSync(config.log, 'a')
 // 本物のログインで使うときは config.private を true にする。ここにある項目しか残らないので、
 // URL、題名、通知の tag や本文はログに入らない。
-const PRIVATE = { launched: ['pid'], loaded: ['service'], gone: ['service', 'reason'], 'child-gone': ['type', 'reason'], quit: [], notification: ['service', 'count'], unread: ['service', 'count'] }
-let notified = 0
+const PRIVATE = { launched: ['pid'], loaded: ['service'], gone: ['service', 'reason'], 'child-gone': ['type', 'reason'], quit: [], notification: ['service', 'count', 'hidden'], unread: ['service', 'count', 'mark', 'hidden'], badge: ['service', 'count', 'mark', 'hidden'] }
 const log = (event, fields = {}, t = Date.now()) => {
   if (config.private) {
     if (!PRIVATE[event]) return
-    if (event === 'notification') fields = { ...fields, count: ++notified }
     fields = Object.fromEntries(PRIVATE[event].map((k) => [k, fields[k]]))
   }
   fs.writeSync(logFd, JSON.stringify({ t, event, ...fields }) + '\n')
@@ -54,7 +53,9 @@ function writeStatus(sent) {
 
 let win
 let current
-const services = config.services.map((s) => ({ ...s, view: null, unread: 0, gone: false, tries: 0 }))
+const services = config.services.map((s) => ({ ...rules(s), view: null, unread: {}, notified: 0, gone: false, tries: 0 }))
+// preload が、橋渡しを入れてよい画面かを自分で判断するための表。
+process.env.MULTICHAT_HOMES = JSON.stringify(Object.fromEntries(services.map((s) => [s.origin, s.path])))
 const ctx = { electron: require('electron'), config, log, services, select, open, discard, openExternal: (url) => shell.openExternal(url) }
 
 // 探針（probes/）は config の probe で渡す。ふだんは動かない。
@@ -62,47 +63,83 @@ const run = config.probe && require(config.probe)
 if (run) setTimeout(() => { log('probe-timeout'); app.exit(4) }, (config.timeout ?? run.timeout ?? 280) * 1000)
 run?.before?.(ctx)
 
+const originOf = (url) => { try { return new URL(url).origin } catch { return url } }
 const sameSite = (a, b) => {
   const site = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.') } catch { return u } }
   return site(a) === site(b)
 }
 
-// サービス本体のホストを離れているのはログインの途中。会社の認証画面など別ドメインの窓も、同じ保存領域で開く。
+// 本体の場所を離れているのはログインの途中。会社の認証画面など別ドメインの窓も、同じ保存領域で開く。
 // 開いた窓の URL では決めない。窓が外のサイトに残ると、ログインが終わっても続いて見えるため。
 function signingIn(svc) {
   const at = svc.view?.webContents.getURL()
-  return Boolean(at) && new URL(at).hostname !== new URL(svc.url).hostname
+  return Boolean(at) && originOf(at) !== svc.origin
 }
 const LOGIN_URL = /^(https:|http:\/\/[^/]+\.localhost[:/])/i // localhost は探針用
 
-function setUnread(svc, count) {
-  if (count === svc.unread) return
-  svc.unread = count
-  log('unread', { service: svc.id, count })
-  app.setBadgeCount(services.reduce((sum, s) => sum + s.unread, 0))
+const unreadOf = (svc) => svc.unread.title?.count || svc.unread.badge?.count || 0
+const marked = (svc) => Boolean(svc.unread.title?.mark || svc.unread.badge?.mark)
+function setUnread(svc, from, next) {
+  // private では、0 と読めたことも1回残す。題名の形が分からないときと区別するため。
+  const before = svc.unread[from] ?? (config.private ? {} : { count: 0, mark: false })
+  if (next.count === before.count && next.mark === before.mark) return
+  svc.unread[from] = next
+  log(from === 'title' ? 'unread' : 'badge', { service: svc.id, ...next, hidden: svc !== current })
+  app.setBadgeCount(services.reduce((sum, s) => sum + unreadOf(s), 0))
+  showTitle()
+}
+
+// いまのサービスと、次に押す番号を窓の題名に出す。
+function showTitle() {
+  if (services.length === 1) return win.setTitle(current.name)
+  const at = services.indexOf(current)
+  const label = (s, i) => {
+    const unread = unreadOf(s) ? `（未読 ${unreadOf(s)}）` : marked(s) ? '（未読あり）' : ''
+    return s === current ? `【${i + 1} ${s.name}】${unread}` : `${i + 1} ${s.name}${unread}`
+  }
+  win.setTitle(`${services.map(label).join('・')}　次は Cmd+${(at + 1) % services.length + 1}`)
+}
+
+// file: や独自のスキームを macOS に渡すと、ページが好きなアプリやファイルを開けてしまう。
+// Slack が slack: でアプリへ移ろうとしても、ここか openExternal の許可で止まり、ブラウザ版に残る。
+function leave(svc, url) {
+  if (/^(https?|mailto):/i.test(url)) ctx.openExternal(url)
+  else log('blocked', { service: svc.id, what: 'open', from: url })
 }
 
 function wire(svc, wc) {
+  const main = wc === svc.view?.webContents // 開いた窓でなく、本体の View か
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !input.meta || input.shift || input.alt || input.control || !/^[1-9]$/.test(input.key)) return
     event.preventDefault()
     if (!input.isAutoRepeat) switchTo(Number(input.key) - 1)
   })
+  const inside = (url) => url === 'about:blank' || originOf(url) === svc.origin || Boolean(svc.inside && new RegExp(svc.inside).test(url))
   wc.setWindowOpenHandler(({ url }) => {
-    if (url === 'about:blank' || sameSite(url, svc.url) || (signingIn(svc) && LOGIN_URL.test(url))) {
+    if (main && signingIn(svc) && originOf(url) === svc.origin) {
+      wc.loadURL(url).catch(() => {}) // ログインの終わりに本体を別の窓で開かれると、元の画面がログインの途中のまま残る
+      return { action: 'deny' }
+    }
+    if (inside(url) || (signingIn(svc) && LOGIN_URL.test(url))) {
       return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: webPreferences(svc) } }
     }
-    // file: や独自のスキームを macOS に渡すと、ページが好きなアプリやファイルを開けてしまう。
-    if (/^(https?|mailto):/i.test(url)) ctx.openExternal(url)
-    else log('blocked', { service: svc.id, what: 'open', from: url })
+    leave(svc, url)
     return { action: 'deny' }
+  })
+  wc.on('will-navigate', (event) => {
+    const { url } = event
+    // 本体の画面は、ログアウトで同じサイトの別の場所へ移ることがある。
+    if (signingIn(svc) || (main ? sameSite(url, svc.origin) : inside(url))) return
+    event.preventDefault()
+    leave(svc, url)
+    if (!main && ['', 'about:blank'].includes(wc.getURL())) wc.close() // 空の窓を開いてから外のリンクへ移すページがある
   })
   wc.on('did-create-window', (child) => wire(svc, child.webContents))
 }
 
 // 埋め込まれた別サイトのページと、その Service Worker には、通知も通話も渡さない。
 function fromService(svc, url, what) {
-  const ok = sameSite(url, svc.url)
+  const ok = originOf(url) === svc.origin
   if (!ok) log('blocked', { service: svc.id, what, from: url })
   return ok
 }
@@ -120,7 +157,14 @@ function open(svc) {
   const view = svc.view = new WebContentsView({ webPreferences: webPreferences(svc) })
   const wc = view.webContents
   wire(svc, wc)
-  wc.on('page-title-updated', (_e, title) => setUnread(svc, Number(/^\((\d+)\)/.exec(title)?.[1] ?? 0)))
+  wc.on('page-title-updated', (_e, title) => {
+    const next = signingIn(svc) ? svc.unread.title && { count: 0, mark: false } : svc.read(title)
+    if (!next) return
+    // 新着のとき、題名を「(1) …」と別の文とで交互に変えるページがある（推測）。消えたと見なすのは少し待ってから。
+    clearTimeout(svc.clearing)
+    if (next.count || next.mark) setUnread(svc, 'title', next)
+    else svc.clearing = setTimeout(setUnread, 3000, svc, 'title', next)
+  })
   wc.on('did-finish-load', () => {
     log('loaded', { service: svc.id })
     svc.tries = 0
@@ -164,7 +208,7 @@ function select(svc) {
   win.contentView.addChildView(svc.view) // 一番上に出してから前の View を隠す
   svc.view.setVisible(true)
   svc.view.webContents.focus()
-  win.setTitle(svc.name)
+  showTitle()
   if (previous && previous !== svc) {
     if (policy === 'suspended') discard(previous)
     else previous.view?.setVisible(false)
@@ -182,14 +226,16 @@ function switchTo(index) {
 // Service Worker と registration.showNotification は Electron が捨てるので、ここで代わりに出す。
 // 手放した Notification は回収されるときに通知センターからも消えるので、持ち続ける。
 const live = new Map()
+const shown = (svc, tag, via) => log('notification', { service: svc.id, tag, via, count: ++svc.notified, hidden: svc !== current })
 function onNotification(svc, type, data) {
-  if (type === 'show') log('notification', { service: svc.id, tag: data.tag })
+  if (type === 'show') shown(svc, data.tag)
+  else if (type === 'badge') setUnread(svc, 'badge', data)
   else if (type === 'click') focus(svc)
   else if (type === 'error') log('notification-error', { service: svc.id, tag: data.tag })
   else if (type === 'persistent') {
     const id = `${svc.id}#${data.tag || crypto.randomUUID()}`
     const n = new Notification({ id, groupId: svc.id, title: data.title, body: data.body, silent: data.silent })
-    n.on('show', () => log('notification', { service: svc.id, tag: data.tag, via: data.from }))
+    n.on('show', () => shown(svc, data.tag, data.from))
     n.on('failed', (_e, error) => log('notification-error', { service: svc.id, tag: data.tag, error }))
     n.on('click', () => focus(svc))
     live.set(id, n)
@@ -210,7 +256,12 @@ app.on('window-all-closed', () => app.quit())
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' }, { role: 'editMenu' },
-    { label: 'Services', submenu: services.map((s, i) => ({ label: s.name, accelerator: `Cmd+${i + 1}`, click: () => switchTo(i) })) },
+    { label: 'Services', submenu: [
+      ...services.map((s, i) => ({ label: s.name, accelerator: `Cmd+${i + 1}`, click: () => switchTo(i) })),
+      { type: 'separator' },
+      { label: '再読み込み', accelerator: 'Cmd+R', click: () => current.view.webContents.reload() },
+      { label: '最初の画面に戻る', click: () => current.view.webContents.loadURL(current.url).catch(() => {}) }
+    ] },
     { role: 'windowMenu' }
   ]))
   const [width, height] = config.size ?? [1280, 800]
@@ -220,11 +271,18 @@ app.whenReady().then(async () => {
   for (const svc of services) {
     const ses = svc.session = session.fromPartition(`persist:${svc.id}`)
     ses.registerPreloadScript({ type: 'service-worker', filePath: path.join(__dirname, 'sw-preload.js') })
+    // 空の窓は URL に名前が出ないので、窓の origin で見る。
+    const from = (wc, details) => details.securityOrigin ?? (details.isMainFrame ? wc.mainFrame.origin : details.requestingUrl)
     ses.setPermissionRequestHandler((wc, permission, callback, details) => {
       const allowed = ['notifications', 'media', 'display-capture', 'fullscreen', 'clipboard-sanitized-write'].includes(permission) &&
-        fromService(svc, details.requestingUrl, permission)
+        fromService(svc, from(wc, details), permission)
       if (config.probe) log('permission', { service: svc.id, permission, allowed, mediaTypes: details.mediaTypes })
       callback(allowed)
+    })
+    // Electron の既定では、尋ねる前の状態がどのサイトにも「許可済み」と見える。
+    ses.setPermissionCheckHandler((_wc, permission, origin) => {
+      if (permission === 'deprecated-sync-clipboard-read') return false // Electron の既定と同じ
+      return !['notifications', 'media', 'display-capture'].includes(permission) || originOf(origin) === svc.origin
     })
     // macOS の選択画面に任せる。handler は選択画面が使えないときだけ呼ばれる。
     ses.setDisplayMediaRequestHandler((_request, callback) => { log('display-media-fallback', { service: svc.id }); callback(null) }, { useSystemPicker: true })
@@ -241,13 +299,16 @@ app.whenReady().then(async () => {
     if (svc && fromService(svc, event.senderFrame?.origin, 'notification')) onNotification(svc, type, data)
   })
 
-  // 最初の要求で本当に送られた UA を残す。1回読んだら外す。
+  // サービスごとに、最初の要求で本当に送られた UA を残す。1回読んだら外す。
   if (config.status) {
-    const [{ session: { webRequest }, url }] = services
-    webRequest.onSendHeaders({ urls: [new URL('/*', url).href] }, ({ requestHeaders: h }) => {
-      webRequest.onSendHeaders(null)
-      writeStatus({ userAgent: h['User-Agent'], brands: h['sec-ch-ua'] })
-    })
+    const userAgent = {}
+    for (const { id, url, session: { webRequest } } of services) {
+      webRequest.onSendHeaders({ urls: [new URL('/*', url).href] }, ({ requestHeaders: h }) => {
+        webRequest.onSendHeaders(null)
+        userAgent[id] = h['User-Agent']
+        writeStatus({ userAgent })
+      })
+    }
   }
 
   select(services[0])

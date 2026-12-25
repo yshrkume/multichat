@@ -40,6 +40,6 @@ exports.main = async (ctx) => {
   await s.view.webContents.loadURL('https://accounts.google.com/')
   out.bridge.login = await js(s, bridged).catch(String)
   out.status = JSON.parse(fs.readFileSync(config.status, 'utf8'))
-  out.sameUA = out.status.userAgent === out.received && out.received === app.userAgentFallback
+  out.sameUA = out.status.userAgent.s1 === out.received && out.received === app.userAgentFallback
   fs.writeFileSync(path.join(path.dirname(config.log), 'result.json'), JSON.stringify(out, null, 2))
 }
