@@ -1,0 +1,5 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T02:00:35Z	start	メインスレッドを開始。計測の道具と共通条件を先に作り、試作 A〜D は並列に作る	数え漏れのある計測で方式を選ばないため	T3 thread 68b2ae88	open
+2026-12-25T02:00:35Z	frame	/Applications の Ferdium は 7.1.2 ではなく 7.2.3 と確認。7.1.2 は公式リリースから別の場所に取る	今朝 10:36 に初めて起動され、自動更新されていた。持ち主が使っているので触らない	defaults read Info CFBundleShortVersionString、Application Support/Ferdium の作成時刻	7.1.2 と 7.2.3 を同じ条件で測れる
+2026-12-25T02:00:35Z	frame	計測は排他、ビルドと CI は共有の flock にした	決まりごとの文章だけでは、別ユーザーの CI と複数スレッドの重なりを防げない	scripts/machine-lock、scripts/test-machine-lock	順序、終了コード、強制終了後の解放をテストで確認
+2026-12-25T02:00:35Z	frame	判断の記録はスレッドごとに別ファイルにした	1つの TSV に並行で追記すると PR が毎回衝突する	docs/prototypes.md	採用
