@@ -66,7 +66,7 @@ bench/bench leakcheck bench/targets/minwk.json                        # 数え�
 - 途中で止められて、最後まで記録のない回。
 - ほかのプロセスの負荷が高かった回（下の節）。
 
-`compare` は、画面の中央に浮いた窓があるあいだは、ロックを取らずに待つ。
+`compare` は、画面の中央に浮いた窓があるあいだと、1コアの 50% 以上を使うプロセスがあるあいだは、ロックを取らずに待つ。始めたあとに重なった分は、これでは防げない。
 
 ### 窓が見えているか
 
@@ -84,7 +84,8 @@ Dock と通知センターは、画面全体を覆う透明な窓をいつも出
 
 計測の間、全プロセスの CPU 時間を 10 秒おきに読む。対象以外の1つのプロセスが、どこかの 10 秒間で 1コアの 50% 以上を使ったら、その回を `noisy` とし、全項目を集計から外す。
 測り直しても1つの回でも残ったら、その対象の数値は出さず「負荷が高く測れない」と書く。
-原因のプロセスの名前と最大の使用率は、表の「外した回」に出る。
+原因のプロセスの名前と最大の使用率は、表の「外した回」に出る。どの作業から起動されたものかは、`records.jsonl` の `load` の行の `parents` に残る。
+途中で止めた比較は、`report --partial` で静かだった回だけを集計できる。
 数秒で終わる短いプロセスが続けて動く負荷は、この方法では見つからない。負荷平均を並べて残すので、それで見る。
 
 WindowServer と、この道具自身のプロセスも特別扱いしない。確認用のアプリを 59 回測ったとき、どれも 50% に届かなかったため（[evidence/bench/summary.md](../evidence/bench/summary.md)）。
@@ -116,13 +117,20 @@ WindowServer と、この道具自身のプロセスも特別扱いしない。�
 窓は、属するプロセスが持つ一番大きい窓を使う。`events.jsonl` は `{dataDir}` の下から読み、あれば切替キーが届いた時刻と、アプリが通知を渡した時刻を記録に足す。値の計算には使わない。
 
 試作の設定は `proto-a`、`proto-b`、`proto-c` と、その `-suspended`、`-throttled`。アプリは次のように作る。
-A と C は、担当の作り直しと重ならないように、計測専用の場所に置く。A の bundle identifier は、本物のログインが入る `dev.yshrkume.multichat.proto-a` と分ける。
+A の bundle identifier は、本物のログインが入る `dev.yshrkume.multichat.proto-a` と分ける。
 
 ```sh
 scripts/machine-lock build -- experiments/a-webkit/build ~/multichat-lab/bench/proto-a dev.yshrkume.multichat.proto-a.test
 scripts/machine-lock build -- node experiments/b-electron/build.mjs
 scripts/machine-lock build -- env OUT=$HOME/multichat-lab/bench/proto-c experiments/c-cef/build-app
+bench/targets/pin proto-a ~/multichat-lab/bench/proto-a/ProtoA.app --source "<commit>"     # B と C も同じ
+bench/bench run bench/targets/proto-a.json --switches 0 --idle 0 --notifications 0         # 初回の起動。値は別に残す
 ```
+
+設定は、ビルドの出力先ではなく `pin` が作った写し（`~/multichat-lab/bench/pinned/<名前>/`）を指す。ビルドの出力先は、担当が計測の合間に作り直すことがあるため。
+`pin.json` に元の commit、時刻、sha256 が残り、計測のたびに写しが変わっていないことを確かめる。違えば止まる。
+どの対象でも、アプリ全体の sha256 を記録に残す。`compare` は、途中で版が変わった対象を同じフォルダでは続けない。前の版の回は `bench/bench void <フォルダ> <対象> <理由>` で集計から外す。記録は消えない。
+作った直後や写した直後の初回の起動は、macOS の検査が入るので遅い。1回起動してから比べ、初回の値は分けて書く。
 
 Ferdium と Chrome は、そのまま起動すると持ち主の環境に書き込むことがある。[targets/README.md](targets/README.md) の設定と手順で起動し、公式の写しをこの道具で直接起動しない。
 
