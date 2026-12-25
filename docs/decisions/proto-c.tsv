@@ -1,0 +1,5 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T02:03:49Z	start	試作 C を開始。最初に版の遅れを調べ、合格基準に反するならそこで止める	エンジンの鮮度は合格基準で、しかも index.json だけで安く分かる	docs/brief.md 3章	open
+2026-12-25T02:03:49Z	version	Chrome 160.0.8195.45 は配布率 0% の先行配布だった。macOS の 100% 配布は 159.0.8154.113	前提の版が違うと遅れの評価がずれる	evidence/proto-c/version-lag.txt、versionhistory.googleapis.com の fraction、持ち主の Chrome の Info.plist も 159.0.8154.113	前提を訂正
+2026-12-25T02:03:49Z	version	CEF は偶数のメジャー版だけを出すと公式に決めている。159 の CEF は出ない	2週間周期になった Chrome の奇数版には追従しないため、Chrome の通常の安定版と同じ版でいられる期間は一部だけになる	github.com/chromiumembedded/cef/issues/4114、CEF docs/branches_and_building.md	2026-09-08 以降の 109 日中 45 日（41%）だけ同じかより新しいメジャー版
+2026-12-25T02:03:49Z	version	ここでは打ち切らず、最新の拡張安定版（156）で続ける	Electron の安定版も同じ 156 系で、厳密に Chrome と同じ版を求めると B も落ちる。基準の読み方は親か持ち主が決める	releases.electronjs.org の 45.8.2 は 156.0.8078.159（12/18）、CEF は 156.0.8078.149（12/14）	CEF の公式の最新安定版という読みなら満たす。Chrome と同じ版という読みなら不合格

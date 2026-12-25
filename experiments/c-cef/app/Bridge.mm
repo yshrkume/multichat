@@ -1,0 +1,253 @@
+#import "Bridge.h"
+#include <crt_externs.h>
+
+#include "include/cef_app.h"
+#include "include/cef_application_mac.h"
+#include "include/cef_browser.h"
+#include "include/cef_client.h"
+#include "include/cef_parser.h"
+#include "include/cef_request_context.h"
+#include "include/wrapper/cef_library_loader.h"
+
+@interface MCApplication () <CefAppProtocol> {
+  BOOL _handlingSendEvent;
+}
+@end
+
+@implementation MCApplication
+- (BOOL)isHandlingSendEvent { return _handlingSendEvent; }
+- (void)setHandlingSendEvent:(BOOL)value { _handlingSendEvent = value; }
+- (void)sendEvent:(NSEvent *)event {
+  CefScopedSendingEvent scoper;
+  [super sendEvent:event];
+}
+- (void)terminate:(id)sender {
+  if (self.onTerminate) self.onTerminate();
+}
+@end
+
+static NSString *ToNS(const CefString &s) {
+  return [NSString stringWithUTF8String:s.ToString().c_str()] ?: @"";
+}
+
+namespace {
+
+class App : public CefApp, public CefBrowserProcessHandler {
+ public:
+  App(NSArray<NSString *> *switches, dispatch_block_t ready)
+      : switches_(switches), ready_(ready) {}
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+
+  void OnBeforeCommandLineProcessing(const CefString &type,
+                                     CefRefPtr<CefCommandLine> line) override {
+    if (!type.empty()) return;
+    for (NSString *s in switches_) {
+      NSRange eq = [s rangeOfString:@"="];
+      if (eq.location == NSNotFound) {
+        line->AppendSwitch(s.UTF8String);
+      } else {
+        line->AppendSwitchWithValue([s substringToIndex:eq.location].UTF8String,
+                                    [s substringFromIndex:eq.location + 1].UTF8String);
+      }
+    }
+  }
+  void OnContextInitialized() override { ready_(); }
+
+ private:
+  NSArray<NSString *> *switches_;
+  dispatch_block_t ready_;
+  IMPLEMENT_REFCOUNTING(App);
+};
+
+class Client : public CefClient,
+               public CefLifeSpanHandler,
+               public CefLoadHandler,
+               public CefDisplayHandler,
+               public CefRequestHandler,
+               public CefPermissionHandler,
+               public CefDownloadHandler {
+ public:
+  Client(MCEventHandler handler, std::string host, NSString *downloads)
+      : handler_([handler copy]), host_(std::move(host)), downloads_(downloads) {}
+
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+
+  CefRefPtr<CefBrowser> main() { return main_; }
+
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString &url,
+                     const CefString &, WindowOpenDisposition disposition, bool gesture,
+                     const CefPopupFeatures &, CefWindowInfo &, CefRefPtr<CefClient> &,
+                     CefBrowserSettings &, CefRefPtr<CefDictionaryValue> &, bool *) override {
+    // window.open with a size is a login or call popup and keeps its opener. Other
+    // new windows that leave the service's host are links for the default browser.
+    bool own = disposition == CEF_WOD_NEW_POPUP || HostOf(url) == host_ || url.ToString() == "about:blank";
+    Emit(own ? @"popup" : @"external",
+         @{@"url" : ToNS(url), @"disposition" : @(disposition), @"gesture" : @(gesture)});
+    return !own;
+  }
+  void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
+    if (!main_) {
+      main_ = b;
+      Emit(@"_created", @{});
+    } else {
+      Emit(@"popup-opened", @{@"alloy" : @(b->GetHost()->GetRuntimeStyle() == CEF_RUNTIME_STYLE_ALLOY)});
+    }
+  }
+  void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
+    if (!Main(b)) return Emit(@"popup-closed", @{});
+    main_ = nullptr;
+    Emit(@"_closed", @{});
+  }
+
+  void OnLoadEnd(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, int status) override {
+    if (Main(b) && f->IsMain()) Emit(@"loaded", @{@"status" : @(status), @"url" : ToNS(f->GetURL())});
+  }
+  void OnLoadError(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, ErrorCode code,
+                   const CefString &, const CefString &url) override {
+    if (Main(b) && f->IsMain()) Emit(@"load-error", @{@"code" : @(code), @"url" : ToNS(url)});
+  }
+  void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString &title) override {
+    if (Main(b)) Emit(@"_title", @{@"title" : ToNS(title)});
+  }
+
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> b, TerminationStatus status, int code,
+                                 const CefString &error) override {
+    if (!Main(b)) return;
+    Emit(@"gone", @{@"reason" : [NSString stringWithFormat:@"status %d code %d %@", status, code, ToNS(error)]});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+      if (b->IsValid()) b->Reload();
+    });
+  }
+
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString &origin, uint32_t want,
+                              CefRefPtr<CefPermissionPromptCallback> cb) override {
+    Emit(@"permission", @{@"origin" : ToNS(origin), @"want" : @(want)});
+    cb->Continue(CEF_PERMISSION_RESULT_ACCEPT);
+    return true;
+  }
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString &origin,
+                                      uint32_t want, CefRefPtr<CefMediaAccessCallback> cb) override {
+    Emit(@"media-access", @{@"origin" : ToNS(origin), @"want" : @(want)});
+    cb->Continue(want);
+    return true;
+  }
+
+  bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem>, const CefString &name,
+                        CefRefPtr<CefBeforeDownloadCallback> cb) override {
+    cb->Continue([downloads_ stringByAppendingPathComponent:ToNS(name)].UTF8String, false);
+    return true;
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> item,
+                         CefRefPtr<CefDownloadItemCallback>) override {
+    if (item->IsComplete()) {
+      Emit(@"downloaded", @{@"path" : ToNS(item->GetFullPath()), @"bytes" : @(item->GetReceivedBytes())});
+    }
+  }
+
+  static std::string HostOf(const CefString &url) {
+    CefURLParts parts;
+    return CefParseURL(url, parts) ? CefString(&parts.host).ToString() : "";
+  }
+
+ private:
+  bool Main(CefRefPtr<CefBrowser> b) { return main_ && main_->IsSame(b); }
+  void Emit(NSString *event, NSDictionary *info) { handler_(event, info); }
+
+  MCEventHandler handler_;
+  std::string host_;
+  NSString *downloads_;
+  CefRefPtr<CefBrowser> main_;
+  IMPLEMENT_REFCOUNTING(Client);
+};
+
+}  // namespace
+
+static CefScopedLibraryLoader *gLoader;
+
+@implementation MCRuntime
++ (BOOL)load {
+  gLoader = new CefScopedLibraryLoader;
+  return gLoader->LoadInMain();
+}
++ (BOOL)startWithRootPath:(NSString *)root
+                 switches:(NSArray<NSString *> *)switches
+                debugPort:(int)debugPort
+                    ready:(dispatch_block_t)ready {
+  CefSettings settings;
+  // Chrome's bootstrap would treat "--config <path>" as a page to open.
+  settings.command_line_args_disabled = true;
+  settings.remote_debugging_port = debugPort;
+  settings.log_severity = LOGSEVERITY_WARNING;
+  CefString(&settings.root_cache_path) = root.UTF8String;
+  CefString(&settings.cache_path) = [root stringByAppendingPathComponent:@"Default"].UTF8String;
+  CefString(&settings.log_file) = [root stringByAppendingPathComponent:@"cef.log"].UTF8String;
+  CefMainArgs args(*_NSGetArgc(), *_NSGetArgv());
+  return CefInitialize(args, settings, new App(switches, ready), nullptr);
+}
++ (void)run { CefRunMessageLoop(); }
++ (void)quit { CefQuitMessageLoop(); }
++ (void)shutdown {
+  CefShutdown();
+  delete gLoader;
+}
+@end
+
+@implementation MCService {
+  NSString *_url;
+  BOOL _chrome;
+  CefRefPtr<Client> _client;
+  CefRefPtr<CefRequestContext> _context;
+}
+
+- (instancetype)initWithID:(NSString *)identifier
+                       url:(NSString *)url
+                 cachePath:(NSString *)cachePath
+               chromeStyle:(BOOL)chromeStyle
+                   handler:(MCEventHandler)handler {
+  if ((self = [super init])) {
+    _identifier = [identifier copy];
+    _url = [url copy];
+    _chrome = chromeStyle;
+    CefRequestContextSettings settings;
+    settings.persist_session_cookies = true;
+    CefString(&settings.cache_path) = cachePath.UTF8String;
+    _context = CefRequestContext::CreateContext(settings, nullptr);
+    _client = new Client(handler, Client::HostOf(url.UTF8String),
+                         [cachePath stringByAppendingPathComponent:@"Downloads"]);
+  }
+  return self;
+}
+- (BOOL)open { return _client->main() != nullptr; }
+- (NSView *)view {
+  if (_chrome || !_client->main()) return nil;
+  return CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_client->main()->GetHost()->GetWindowHandle());
+}
+- (void)openInView:(NSView *)parent bounds:(NSRect)bounds {
+  CefWindowInfo info;
+  CefRect rect(bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
+  if (_chrome) {
+    info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    info.bounds = rect;
+  } else {
+    info.SetAsChild(CAST_NSVIEW_TO_CEF_WINDOW_HANDLE(parent), rect);
+    info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+  }
+  CefBrowserHost::CreateBrowser(info, _client, _url.UTF8String, CefBrowserSettings(), nullptr, _context);
+}
+- (void)close {
+  if (_client->main()) _client->main()->GetHost()->CloseBrowser(true);
+}
+- (void)focus:(BOOL)focused {
+  if (_client->main()) _client->main()->GetHost()->SetFocus(focused);
+}
+- (void)showChromeWindow:(BOOL)show {
+  if (!_chrome || !_client->main()) return;
+  NSWindow *w = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_client->main()->GetHost()->GetWindowHandle()).window;
+  show ? [w makeKeyAndOrderFront:nil] : [w orderOut:nil];
+}
+@end

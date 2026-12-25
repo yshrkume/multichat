@@ -1,0 +1,20 @@
+#!/bin/sh
+# Download the pinned official CEF build and unpack it outside the repository.
+#
+#   usage: experiments/c-cef/fetch-cef      prints the unpacked directory
+set -eu
+VERSION="156.0.35+gee5e2fa+chromium-156.0.8078.149"
+SHA1=14032aaff696366d738ad54868cb7e52f4c610cb
+LAB="${MULTICHAT_LAB:-$HOME/multichat-lab}/c/cef"
+NAME="cef_binary_${VERSION}_macosarm64_minimal"
+
+if [ ! -f "$LAB/$NAME/.verified" ]; then
+  mkdir -p "$LAB"
+  curl -fsS -o "$LAB/$NAME.tar.xz" \
+    "https://cef-builds.spotifycdn.com/$(printf %s "$NAME" | sed 's/+/%2B/g').tar.xz"
+  echo "$SHA1  $LAB/$NAME.tar.xz" | shasum -a 1 -c - >&2
+  rm -rf "${LAB:?}/$NAME"
+  tar -xJf "$LAB/$NAME.tar.xz" -C "$LAB"
+  touch "$LAB/$NAME/.verified"
+fi
+echo "$LAB/$NAME"
