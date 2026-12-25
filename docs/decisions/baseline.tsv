@@ -26,3 +26,7 @@ ts	phase	decision	why	evidence	result
 2026-12-25T05:04:33Z	login	ログインは 7.1.2 で行い、7.2.3 へ写す。逆向きは使わない	7.2.3 から 7.1.2 へ写すと IndexedDB が消えた。古い Chromium が新しい形式を読めないためと推測	evidence/raw/baseline/exp3.txt	7.1.2 から 7.2.3 は期限つき Cookie、localStorage、IndexedDB が残った。実サービスのログインでは未確認
 2026-12-25T05:14:51Z	incident	13:35:45 から 14:13:39 の結果を捨て、ログインの引き継ぎ、実サービスの画面、Chrome の suspended を取り直す	この間は試作 A の共有ピッカーが画面を占め、アプリの窓が前面に来なかった（親からの連絡）	evidence/raw/baseline/discarded/（exp3 13:48、exp4c 14:04、exp5 14:06）	上の2行の exp4c と exp3 の結果も取り直すまで未確認に戻す
 2026-12-25T05:14:51Z	bench	bench-active の値は比較に使わない	回数が少ないうえ、待機時に別プロジェクトの mysqld が 1 コアの約 99% を使っていた	evidence/raw/baseline/bench-active/records.jsonl の idle_cpu_percent.others（13:32〜13:35）	全対象が測れることの証拠としてだけ使う
+2026-12-25T05:48:07Z	policy	Chrome の suspended を 14:22 に取り直し、動くことを確かめた	前の結果は共有ピッカーが画面を占めた時間帯だった	evidence/raw/baseline/exp4c.txt	先頭のタブだけが接続を保ち、35秒後も同じ
+2026-12-25T05:48:07Z	bench	Chrome の throttled と Ferdium 2版の suspended を bench で1回ずつ測れた	用意した設定がすべて動くことを示すため	evidence/raw/baseline/bench-other/records.jsonl（14:13:39〜14:16）	切替、CPU、footprint は失敗0。suspended の通知は休止中の4サービス分が届かない
+2026-12-25T05:48:07Z	login	2回目のログインの引き継ぎの確認も捨て、未確認として残す	14:36:28 から 14:46 も共有ピッカーが画面を占めていた。結果は1回目と同じ	evidence/raw/baseline/discarded/（exp3 13:48、exp3-1441 14:41）	親の指示で画面の確認を止め、残りを evidence/baseline/README.md に一覧にした
+2026-12-25T05:48:07Z	real	Ferdium の両版で、実サービス5つをログイン前まで開いた	ログイン前までの用意が依頼の範囲	evidence/raw/baseline/exp5.txt（14:46:40〜14:47:31）	Chatwork、Discord、Messenger はログイン画面、Slack と Gmail は紹介ページ。Chrome は途中で止めたので未確認

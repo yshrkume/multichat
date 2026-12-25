@@ -73,7 +73,7 @@ bench/targets/target copy-login ferdium-7.1.2 ferdium-7.2.3 --services real
 ```
 
 どちらの版も Cookie を暗号化せず、サービスごとの保存場所の名前も両版で揃えてあるので、フォルダを写すだけで読める。写す前の中身は `Partitions.previous` に残る。
-ログインの要らないテスト用の値で確かめた結果は次のとおり。
+次の表は、ログインの要らないテスト用の値で見た結果。**2回とも同じだったが、どちらも別の画面が前面を占めていた時間帯なので、取り直すまでは仮の結果。**
 
 | 写す向き | 期限つきの Cookie | localStorage | IndexedDB |
 |---|---|---|---|
@@ -97,7 +97,8 @@ Chrome へは写せないので、Chrome では別にログインする。
 | franz-custom-website（テスト用） | 1.5.1 | 1.5.1 |
 
 アプリに同梱された標準のレシピで、起動のたびに `launches.jsonl` に版が残る。UA を書き換えるのは discord（Discord のアプリを名乗る）と messenger（`Ferdium` と `Electron` を除く）。
-Slack は持ち主のワークスペース名が要る。今は仮に `app` としている（`target` の `SERVICES`）。
+Slack は持ち主のワークスペース名が要る。今は仮に `app` としているので、Ferdium では Slack の紹介ページが開く（`target` の `SERVICES`）。
+Gmail は、ログイン前だと紹介ページ（`workspace.google.com`）が開くことがある。
 
 ## Chrome の注意
 
