@@ -1,0 +1,25 @@
+#!/bin/sh
+# Every check CI runs. Run it before handing back a change.
+#
+#   usage: scripts/check
+set -eu
+cd "$(dirname "$0")/.."
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT INT TERM
+
+git ls-files --cached --others --exclude-standard | while IFS= read -r f; do
+  if [ -f "$f" ] && [ ! -L "$f" ] && sed -n 1p "$f" | LC_ALL=C grep -Eq '^#!.*[/ ](ba)?sh$'; then
+    printf '%s\n' "$f"
+  fi
+done >"$WORK/shell"
+[ -s "$WORK/shell" ] || { echo "check: found no shell scripts" >&2; exit 1; }
+tr '\n' '\0' <"$WORK/shell" | xargs -0 shellcheck
+echo "ok shellcheck"
+
+actionlint
+echo "ok actionlint"
+
+# The Swift toolchain must build and run a binary against the current SDK.
+printf 'import WebKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\n' >"$WORK/main.swift"
+xcrun swiftc -o "$WORK/probe" "$WORK/main.swift"
+echo "ok swift: $("$WORK/probe")"

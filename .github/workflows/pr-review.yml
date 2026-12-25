@@ -1,0 +1,122 @@
+name: PR review
+
+# このファイルを変える PR では、Claude のアプリが認証を断るため、自動ではレビューしない。
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, ready_for_review, reopened]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: PR の番号
+        required: true
+      post:
+        description: PR に投稿するか（外すと、結果をジョブのサマリーとログに出すだけ）
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.number || github.event.number }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NUMBER: ${{ inputs.number || github.event.number }}
+      POST: ${{ github.event_name == 'pull_request' || inputs.post }}
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/pull/${{ inputs.number || github.event.number }}/head
+          fetch-depth: 0
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRITERIA_FILE: .github/pr-review.md
+          CRITERIA_REF: ${{ github.event_name == 'pull_request' && 'origin/main' || github.sha }}
+        run: |
+          pr="repos/$GITHUB_REPOSITORY/pulls/$NUMBER"
+          head=$(git rev-parse HEAD)
+          if [ "$POST" = true ]; then
+            reviewed=$(gh api --paginate "$pr/reviews?per_page=100" \
+              --jq ".[] | select(.commit_id == \"$head\" and (.body | contains(\"<!-- claude-pr-review -->\"))) | .html_url")
+            if [ -n "$reviewed" ]; then
+              echo "レビュー済み：$reviewed" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          base=$(gh api "$pr" --jq 'if .merged then .merge_commit_sha + "^1" else "origin/" + .base.ref end')
+          start=$(git merge-base "$base" HEAD)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --quiet "$start" HEAD -- .github/workflows/pr-review.yml; then
+            echo 'このワークフローを変える PR なので、自動ではレビューしない。必要なら手動で実行する。' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          criteria=$(git show "$CRITERIA_REF:$CRITERIA_FILE")
+          criteria_commit=$(git log -1 --format=%H "$CRITERIA_REF" -- "$CRITERIA_FILE")
+          {
+            echo 'prompt<<END_OF_PROMPT'
+            echo "$criteria"
+            echo
+            echo '# 今回の対象'
+            echo "- PR の番号：$NUMBER"
+            echo "- 差分の始点：$start"
+            echo "- head：$head"
+            echo "- 基準の版：${criteria_commit::7}"
+            echo "- 投稿：$([ "$POST" = true ] && echo する || echo しない)"
+            echo END_OF_PROMPT
+            echo "started=$(date -u +%FT%TZ)"
+          } >> "$GITHUB_OUTPUT"
+
+      # アプリのトークンは、コードを読むことと、PR に書き込むことだけに絞る（指定しないと、push とマージもできる）。
+      # PR 側の .claude のフックや MCP の設定は読み込まない
+      - name: Review
+        id: review
+        if: steps.plan.outputs.prompt != ''
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        env:
+          ANTHROPIC_BASE_URL: https://openrouter.ai/api
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.OPENROUTER_API_KEY_PR_REVIEW }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: deepseek/deepseek-v4.1-flash-1214
+          CLAUDE_CODE_EXTRA_BODY: '{"provider": {"only": ["modal/fast"], "allow_fallbacks": false, "zdr": true, "data_collection": "deny"}}'
+        with:
+          anthropic_api_key: ${{ secrets.OPENROUTER_API_KEY_PR_REVIEW }}
+          prompt: ${{ steps.plan.outputs.prompt }}
+          additional_permissions: |
+            contents: read
+            issues: read
+            checks: read
+            pull_requests: ${{ env.POST == 'true' && 'write' || 'read' }}
+          claude_args: |
+            --model deepseek/deepseek-v4.1-flash-1214
+            --setting-sources user
+            --strict-mcp-config
+            --allowedTools "Read" "Grep" "Glob" "Edit(//tmp/**)" "Bash(gh api *)" "Bash(git fetch origin *)" "Bash(git diff *)" "Bash(git log *)" "Bash(git show *)" "Bash(git status *)" "Bash(git merge-base *)" "Bash(git rev-parse *)" "Bash(git blame *)" "Bash(git grep *)" "Bash(grep *)" "Bash(rg *)" "Bash(ls *)" "Bash(cat *)" "Bash(head *)" "Bash(tail *)" "Bash(sed -n *)" "Bash(wc *)" "Bash(sort *)" "Bash(jq *)"
+
+      - name: Report
+        if: steps.plan.outputs.prompt != '' && !cancelled()
+        shell: bash
+        env:
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+        run: jq -r 'map(select(.type == "result")) | last | .result // empty' "$EXECUTION_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if no review was posted
+        if: steps.plan.outputs.prompt != '' && env.POST == 'true' && !cancelled()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTED: ${{ steps.plan.outputs.started }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/reviews?per_page=100" \
+            --jq ".[] | select(.submitted_at >= \"$STARTED\" and .user.login == \"claude[bot]\" and (.body | contains(\"<!-- claude-pr-review -->\"))) | .html_url" | grep . >> "$GITHUB_STEP_SUMMARY"

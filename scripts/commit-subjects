@@ -1,0 +1,25 @@
+#!/bin/sh
+# Check non-merge commit subjects for a Conventional Commits prefix.
+#
+#   usage: scripts/commit-subjects <base>..<head>
+set -eu
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: scripts/commit-subjects <base>..<head>" >&2
+  exit 2
+fi
+
+# Capture first so a bad range fails here instead of passing with no subjects.
+subjects=$(git log --no-merges --format=%s "$1")
+printf '%s' "$subjects" | python3 -c '
+import re
+import sys
+
+prefix = re.compile(r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([\w./-]+\))?!?: \S")
+failed = False
+for subject in sys.stdin.read().splitlines():
+    if not prefix.match(subject):
+        print(f"{subject}\n  no Conventional Commits prefix such as feat: or fix(scope):")
+        failed = True
+sys.exit(failed)
+'
