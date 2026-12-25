@@ -10,7 +10,7 @@ lab=$HOME/multichat-lab/b
 app=${APP:-$lab/build/multichat-proto-b-darwin-arm64/multichat-proto-b.app}
 label=$(printf '%s' "$extra" | jq -r --arg name "$name" '.label // $name')
 dir=$lab/runs/$label
-port=47520
+port=${PORT:-47520}
 mkdir -p "$dir"
 jq -n --arg dir "$dir" --arg probe "$here/$name.js" --argjson extra "$extra" --arg port "$port" '
   {dataDir: "\($dir)/data", log: "\($dir)/events.jsonl", policy: "throttled", probe: $probe,

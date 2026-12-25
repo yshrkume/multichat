@@ -10,6 +10,13 @@ exports.main = async ({ services, config, log, electron: { Notification } }) => 
   const vapid = require('node:crypto').generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' })
   const key = Buffer.concat([Buffer.from([4]), Buffer.from(vapid.x, 'base64url'), Buffer.from(vapid.y, 'base64url')]).toString('base64url')
   out.push = await js(back, `navigator.serviceWorker.ready.then(r => r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: '${key}' })).then(s => 'subscribed ' + s.endpoint.slice(0, 40), e => String(e))`)
+  // Service Worker は 30 秒ほどで止まる。起き直したあとも二重に届かないか。
+  if (config.idle) {
+    out.swBefore = await get(host.port, `/send?service=${name}&via=sw`)
+    await sleep(config.idle * 1000)
+    out.swAfterIdle = await get(host.port, `/send?service=${name}&via=sw`)
+    await sleep(2000)
+  }
   for (const via of ['page', 'registration', 'sw']) {
     log('send', { via })
     out[via] = await get(host.port, `/send?service=${name}&n=3&gap=1500&via=${via}`)

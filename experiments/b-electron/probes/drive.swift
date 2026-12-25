@@ -3,6 +3,7 @@
 //   drive type <pid> <keycode>...                    キーを順に押す
 //   drive click <x> <y>                              画面の座標をクリックする
 //   drive source [<id>]                              入力ソースを出す。id を渡すと切り替える
+//   drive window <pid>                               一番上の窓の番号を出す
 //   drive tree <bundle id | pid>                     AX の木を出す
 //   drive press <bundle id | pid> <含む文字> <ボタン名>...  文字を持つ要素の中のボタンを押す
 import AppKit
@@ -64,6 +65,10 @@ case "source":
         usleep(300_000)
     }
     print(sourceID(TISCopyCurrentKeyboardInputSource().takeRetainedValue()))
+case "window":
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
+    for w in list where w["kCGWindowOwnerPID"] as? Int == Int(args[1]) && w["kCGWindowLayer"] as? Int == 0 { print(w["kCGWindowNumber"]!); exit(0) }
+    exit(1)
 case "tree":
     for a in apps(args[1]) {
         walk(a) { e, d in

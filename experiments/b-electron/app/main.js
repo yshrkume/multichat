@@ -18,6 +18,9 @@ for (const type of ['uncaughtException', 'unhandledRejection']) process.on(type,
 app.setPath('userData', config.dataDir)
 app.setPath('crashDumps', path.join(config.dataDir, 'Crashpad'))
 app.setAppLogsPath(path.join(config.dataDir, 'logs'))
+// 常駐は「隠れているが、タイマーは絞らない」にする。backgroundThrottling: false だと、
+// 隠したページが visible のままになり、描画も 60fps で続く（evidence/proto-b）。
+if (policy === 'active') app.commandLine.appendSwitch('disable-background-timer-throttling')
 // probe 用の追加項目。計測では使わない。
 for (const [name, value] of Object.entries(config.switches ?? {})) app.commandLine.appendSwitch(name, value)
 if (!app.requestSingleInstanceLock()) { log('duplicate'); app.exit(3) }
@@ -63,7 +66,7 @@ const webPreferences = (svc) => ({
   session: svc.session,
   preload: path.join(__dirname, 'preload.js'),
   nodeIntegrationInSubFrames: true, // preload を iframe でも動かすため。Node は渡らない（sandbox のまま）
-  backgroundThrottling: policy !== 'active',
+  focusOnNavigation: false, // 裏の View が読み込みのたびに入力の焦点を奪うため
   ...config.webPreferences
 })
 
@@ -132,15 +135,19 @@ function switchTo(index) {
 
 // ページの Notification はそのまま macOS に出し、preload が show を知らせる。
 // Service Worker と registration.showNotification は Electron が捨てるので、ここで代わりに出す。
+// 手放した Notification は回収されるときに通知センターからも消えるので、持ち続ける。
+const live = new Map()
 function onNotification(svc, type, data) {
   if (type === 'show') log('notification', { service: svc.id, tag: data.tag })
   else if (type === 'click') focus(svc)
   else if (type === 'error') log('notification-error', { service: svc.id, tag: data.tag })
   else if (type === 'persistent') {
-    const n = new Notification({ id: `${svc.id}#${data.tag || crypto.randomUUID()}`, groupId: svc.id, title: data.title, body: data.body, silent: data.silent })
+    const id = `${svc.id}#${data.tag || crypto.randomUUID()}`
+    const n = new Notification({ id, groupId: svc.id, title: data.title, body: data.body, silent: data.silent })
     n.on('show', () => log('notification', { service: svc.id, tag: data.tag, via: data.from }))
     n.on('failed', (_e, error) => log('notification-error', { service: svc.id, tag: data.tag, error }))
     n.on('click', () => focus(svc))
+    live.set(id, n)
     n.show()
   }
 }
@@ -176,7 +183,9 @@ app.whenReady().then(async () => {
     ses.setDisplayMediaRequestHandler((_request, callback) => { log('display-media-fallback', { service: svc.id }); callback(null) }, { useSystemPicker: true })
     ses.serviceWorkers.on('running-status-changed', ({ versionId, runningStatus }) => {
       if (runningStatus !== 'starting') return
-      ses.serviceWorkers.getWorkerFromVersionID(versionId)?.ipc.on('notification', (_e, type, data) => onNotification(svc, type, data))
+      const ipc = ses.serviceWorkers.getWorkerFromVersionID(versionId)?.ipc
+      ipc?.removeAllListeners('notification') // 止まった Worker が起き直すと、同じ ipc がまた渡される
+      ipc?.on('notification', (_e, type, data) => onNotification(svc, type, data))
     })
   }
   ipcMain.on('notification', (event, type, data) => {
