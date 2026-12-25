@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT="${OUT:-${MULTICHAT_LAB:-$HOME/multichat-lab}/c/build}"
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Yasuhiro Kume (PA6YASKM84)}"
 CEF=$("$HERE/fetch-cef")
-ID=dev.yshrkume.multichat.proto-c
+ID="${BUNDLE_ID:-dev.yshrkume.multichat.proto-c}"
 FRAMEWORK="Chromium Embedded Framework.framework"
 mkdir -p "$OUT"
 

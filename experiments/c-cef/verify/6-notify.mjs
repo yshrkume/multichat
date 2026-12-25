@@ -10,7 +10,7 @@ for (const mode of ["page", "sw", "worker"]) {
   try {
     await app.wait("loaded", null, 5);
     await sleep(2500);
-    if (mode === "page") console.log("macOS permission", app.events("macos-permission"));
+    if (mode === "page") console.log("macOS permission", JSON.stringify(app.events("macos-permission")));
     for (const state of ["in window", "minimized"]) {
       if (state === "minimized") { ui("minimize", app.pid, 1); await sleep(1500); }
       const t = Date.now();
@@ -19,14 +19,20 @@ for (const mode of ["page", "sw", "worker"]) {
       const sent = s.log().filter((e) => e.event === "sent" && e.t >= t - 5);
       const got = app.events().filter((e) => e.event.startsWith("notification") && e.t >= t);
       const lat = got.map((g) => { const x = sent.find((e) => e.service === g.service && String(e.id) === g.tag); return x ? g.t - x.t : NaN; }).sort((a, b) => a - b);
-      console.log(`${mode} / ${state}: accepted ${got.filter((g) => g.event === "notification").length} refused ${got.filter((g) => g.event !== "notification").length} of ${sent.length || 15}`,
+      console.log(`${mode} / ${state}: accepted by macOS ${got.filter((g) => g.event === "notification").length}, refused ${got.filter((g) => g.event === "notification-refused").length}, of ${sent.length} sent`,
         `latency ms min ${lat[0]?.toFixed(1)} max ${lat.at(-1)?.toFixed(1)}`, "unread", JSON.stringify(Object.fromEntries(app.events("unread").map((e) => [e.service, e.count]))));
       if (got[0]) console.log("  e.g.", JSON.stringify(got[0]));
     }
   } catch (e) { console.log("FAILED", mode, e, app.events()); } finally { await app.quit(); }
   await sleep(1000);
 }
-s.stop();
+// A click on s4's notification while s1 is on screen: the page's onclick runs and s4 comes forward.
+const app = await launch("notify", { policy: "throttled", clickNotifications: true });
+try {
+  await app.wait("loaded", null, 5); await sleep(1500);
+  await s.api("send?service=s4&count=1"); await sleep(2500);
+  console.log("click:", app.events().slice(-3).map((e) => `${e.event} ${e.service}`).join(", "), "| page saw", s.log().filter((e) => e.event === "notification_clicked").map((e) => e.service).join(",") || "nothing");
+} catch (e) { console.log("FAILED click", e); } finally { await app.quit(); s.stop(); }
 
 if (process.argv.includes("--push")) {
   const PUSH = 47131;
@@ -53,7 +59,7 @@ if (process.argv.includes("--push")) {
     await sleep(3000);
     const p = await attach(`127.0.0.1:${PUSH}`);
     const endpoint = await p.eval(`(async () => { await navigator.serviceWorker.register("/sw.js"); const r = await navigator.serviceWorker.ready;
-      try { return (await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: "${pub}" })).endpoint; } catch (e) { return "ERROR " + e; } })()`);
+      try { return await Promise.race([r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: "${pub}" }).then((x) => x.endpoint), new Promise((ok) => setTimeout(() => ok("ERROR no answer in 30 s"), 30000))]); } catch (e) { return "ERROR " + e; } })()`);
     p.close();
     console.log("push subscription:", endpoint.startsWith("ERROR") ? endpoint : new URL(endpoint).origin + "/...");
     if (!endpoint.startsWith("ERROR")) {

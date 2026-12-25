@@ -17,6 +17,7 @@ struct Config: Decodable {
     var debugPort: Int32?
     var realKeychain: Bool?
     var openExternal: Bool?
+    var clickNotifications: Bool?
 }
 
 final class Log {
@@ -171,22 +172,23 @@ let shell = Shell(config)
 shell.log.write("launched", ["pid": ProcessInfo.processInfo.processIdentifier])
 app.onTerminate = { shell.quit() }
 
-let center = UNUserNotificationCenter.current()
-// Provisional permission delivers quietly without asking whoever is at the screen.
-center.requestAuthorization(options: [.alert, .sound, .badge, .provisional]) { granted, error in
-    center.getNotificationSettings { settings in
-        let status = settings.authorizationStatus.rawValue
-        DispatchQueue.main.async {
-            shell.log.write("macos-permission", ["granted": granted, "status": status, "error": error?.localizedDescription ?? ""])
-        }
-    }
-}
-MCRuntime.observeNotifications { info, error in
+MCRuntime.bridgeNotifications { event, info, error in
     let id = (info["notificationId"] as? String) ?? ""
     let service = (info["notificationProfileId"] as? String) ?? ""
-    let tag = id.split(separator: "#").last.map(String.init) ?? ""
-    shell.log.write(error == nil ? "notification" : "notification-refused",
-                    ["service": service, "tag": tag, "id": id, "error": error ?? "", "keys": info.keys.map { "\($0)" }])
+    shell.log.write(event, ["service": service, "tag": id.split(separator: "#").last.map(String.init) ?? "", "id": id,
+                            "error": error ?? ""])
+    if event == "notification-clicked", let i = shell.services.firstIndex(where: { $0.identifier == service }) {
+        shell.select(i)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    if event == "notification", config.clickNotifications == true {
+        MCRuntime.clickNotification("r|\(service)|\(id)")
+    }
+}
+// Provisional permission delivers quietly without asking whoever is at the screen.
+UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge, .provisional]) { granted, error in
+    let message = error?.localizedDescription ?? ""
+    DispatchQueue.main.async { shell.log.write("macos-permission", ["granted": granted, "error": message]) }
 }
 
 var switches = config.switches ?? []
@@ -200,4 +202,6 @@ try FileManager.default.createDirectory(atPath: root, withIntermediateDirectorie
 guard MCRuntime.start(withRootPath: root, switches: switches, debugPort: config.debugPort ?? 0, ready: { shell.start() })
 else { fatalError("CefInitialize failed") }
 MCRuntime.run()
+// Profiles write cookies and localStorage when their last reference goes, which must be before shutdown.
+autoreleasepool { shell.services = [] }
 MCRuntime.shutdown()

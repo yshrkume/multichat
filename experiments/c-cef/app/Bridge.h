@@ -16,8 +16,11 @@ typedef void (^MCEventHandler)(NSString *event, NSDictionary<NSString *, id> *in
                  switches:(NSArray<NSString *> *)switches
                 debugPort:(int)debugPort
                     ready:(dispatch_block_t)ready;
-/// Called when macOS has accepted or refused a notification Chromium handed it.
-+ (void)observeNotifications:(void (^)(NSDictionary *userInfo, NSString *_Nullable error))handler;
+/// Sends Chromium's notifications through UserNotifications. Call before `start`.
+/// `handler` gets (event, userInfo, error): "notification", "notification-refused" or "notification-clicked".
++ (void)bridgeNotifications:(void (^)(NSString *event, NSDictionary *userInfo, NSString *_Nullable error))handler;
+/// Does what a click on a delivered notification does, for tests.
++ (void)clickNotification:(NSString *)identifier;
 + (void)run;
 + (void)quit;
 + (void)shutdown;

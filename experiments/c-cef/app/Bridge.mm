@@ -169,17 +169,67 @@ class Client : public CefClient,
 
 }  // namespace
 
-// Chromium talks to UNUserNotificationCenter from this process, with this app's bundle ID,
-// and tells the embedder nothing. Watching the call is the only way to log the handover.
-static void (^gNotified)(NSDictionary *, NSString *);
-@implementation UNUserNotificationCenter (MCObserve)
-- (void)mc_addNotificationRequest:(UNNotificationRequest *)request
-            withCompletionHandler:(void (^)(NSError *))done {
-  NSDictionary *info = request.content.userInfo;
-  [self mc_addNotificationRequest:request withCompletionHandler:^(NSError *error) {
-    if (done) done(error);
-    dispatch_async(dispatch_get_main_queue(), ^{ gNotified(info, error.localizedDescription); });
+// Chromium 156 still posts through the deprecated NSUserNotificationCenter. That raises a permission
+// prompt at launch, reports nothing back, and stops working for good once the app itself uses
+// UNUserNotificationCenter, because macOS refuses to mix the two for one bundle ID. So Chromium
+// gets this stand-in instead of the real center. It has exactly the methods Chromium calls.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+@interface MCNotificationCenter : NSObject <UNUserNotificationCenterDelegate>
+@property(weak) id<NSUserNotificationCenterDelegate> delegate;
+@property(copy) void (^handler)(NSString *, NSDictionary *, NSString *);
+@end
+@implementation MCNotificationCenter {
+  NSMutableDictionary<NSString *, NSUserNotification *> *_delivered;
+}
++ (MCNotificationCenter *)shared {
+  static MCNotificationCenter *center = [MCNotificationCenter new];
+  return center;
+}
+- (instancetype)init {
+  if ((self = [super init])) _delivered = [NSMutableDictionary new];
+  return self;
+}
+- (NSArray *)deliveredNotifications { return _delivered.allValues; }
+- (void)deliverNotification:(NSUserNotification *)n {
+  UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+  content.title = n.title ?: @"";
+  content.subtitle = n.subtitle ?: @"";
+  content.body = n.informativeText ?: @"";
+  _delivered[n.identifier] = n;
+  UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:n.identifier content:content trigger:nil];
+  [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:request withCompletionHandler:^(NSError *error) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self.handler(error ? @"notification-refused" : @"notification", n.userInfo, error.localizedDescription);
+    });
   }];
+}
+- (void)removeDeliveredNotification:(NSUserNotification *)n {
+  [_delivered removeObjectForKey:n.identifier];
+  [UNUserNotificationCenter.currentNotificationCenter removeDeliveredNotificationsWithIdentifiers:@[ n.identifier ]];
+}
+- (void)removeAllDeliveredNotifications {
+  [_delivered removeAllObjects];
+  [UNUserNotificationCenter.currentNotificationCenter removeAllDeliveredNotifications];
+}
+- (void)click:(NSString *)identifier {
+  NSUserNotification *n = _delivered[identifier];
+  if (!n) return;
+  self.handler(@"notification-clicked", n.userInfo, nil);
+  [n setValue:@(NSUserNotificationActivationTypeContentsClicked) forKey:@"_activationType"];
+  [self.delegate userNotificationCenter:(id)self didActivateNotification:n];
+}
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+    didReceiveNotificationResponse:(UNNotificationResponse *)response
+             withCompletionHandler:(void (^)(void))done {
+  NSString *identifier = response.notification.request.identifier;
+  dispatch_async(dispatch_get_main_queue(), ^{ [self click:identifier]; });
+  done();
+}
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done {
+  done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound);
 }
 @end
 
@@ -223,13 +273,15 @@ static CefScopedLibraryLoader *gLoader;
   CefMainArgs args(*_NSGetArgc(), *_NSGetArgv());
   return CefInitialize(args, settings, new App(switches, ready), nullptr);
 }
-+ (void)observeNotifications:(void (^)(NSDictionary *, NSString *))handler {
-  gNotified = [handler copy];
-  Class c = UNUserNotificationCenter.class;
-  method_exchangeImplementations(
-      class_getInstanceMethod(c, @selector(addNotificationRequest:withCompletionHandler:)),
-      class_getInstanceMethod(c, @selector(mc_addNotificationRequest:withCompletionHandler:)));
++ (void)bridgeNotifications:(void (^)(NSString *, NSDictionary *, NSString *))handler {
+  MCNotificationCenter *center = MCNotificationCenter.shared;
+  center.handler = handler;
+  UNUserNotificationCenter.currentNotificationCenter.delegate = center;
+  method_setImplementation(class_getClassMethod(NSUserNotificationCenter.class, @selector(defaultUserNotificationCenter)),
+                           imp_implementationWithBlock(^id(id) { return center; }));
 }
+#pragma clang diagnostic pop
++ (void)clickNotification:(NSString *)identifier { [MCNotificationCenter.shared click:identifier]; }
 + (void)run { CefRunMessageLoop(); }
 + (void)quit { CefQuitMessageLoop(); }
 + (void)shutdown {

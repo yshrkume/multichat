@@ -13,6 +13,7 @@ export const CDP = 47139;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const sh = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8" });
 fs.mkdirSync(RAW, { recursive: true });
+process.on("SIGTERM", () => process.exit(1));  // so the exit handlers below stop the app and the service
 
 const UI = `${LAB}/c/build/ui`;
 if (!fs.existsSync(UI) || fs.statSync(UI).mtimeMs < fs.statSync(`${HERE}/ui.swift`).mtimeMs)
