@@ -57,6 +57,7 @@ plist MultichatC "$ID" "<key>NSPrincipalClass</key><string>MCApplication</string
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Calls in your chat services.</string>
 <key>NSCameraUsageDescription</key><string>Video calls in your chat services.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Passkeys on a nearby phone, when you sign in.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Calls in your chat services.</string>" \
   >"$APP/Contents/Info.plist"
 
