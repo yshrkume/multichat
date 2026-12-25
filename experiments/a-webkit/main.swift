@@ -6,7 +6,7 @@ import WebKit
 struct Service: Decodable {
     let id: String, name: String, url: String
     // Test overrides, so one run can compare several settings side by side.
-    let hide: String?       // detach | hidden | stacked
+    let hide: String?       // detach | hidden | stacked | beacon
     let inactive: String?   // none | throttle | suspend
     let bridge: Bool?
 }
@@ -18,6 +18,7 @@ struct Config: Decodable {
     let external: String?   // "log" records external links without opening the browser
     let quiet: Bool?        // passive notifications: Notification Center only, no banner
     let control: Bool?      // listen on <dataDir>/control.sock
+    let activity: Bool?     // hold ProcessInfo.beginActivity for the whole run
 }
 
 func now() -> Double { Date().timeIntervalSince1970 * 1000 }
@@ -267,6 +268,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         if config.control == true { listen() }
+        if config.activity == true {
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "chat")
+        }
     }
 
     func buildMenu() {
@@ -327,9 +331,26 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         case "stacked":
             web.frame = window.contentView!.bounds
             window.contentView!.addSubview(web, positioned: .below, relativeTo: nil)
+        case "beacon":
+            web.frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
+            beacon.contentView!.addSubview(web)
+            beacon.orderFrontRegardless()
         default: web.removeFromSuperview()
         }
     }
+
+    /// A 4 x 4 point window on top of everything keeps the pages inside it visible to WebKit,
+    /// so they are neither throttled nor napped, even when the main window is hidden.
+    lazy var beacon: NSWindow = {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 4, height: 4), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.level = .statusBar
+        w.canHide = false
+        w.ignoresMouseEvents = true
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        return w
+    }()
+    var activity: NSObjectProtocol?
 
     func updateBadge() {
         let total = tabs.reduce(0) { $0 + max(0, $1.unread) }
