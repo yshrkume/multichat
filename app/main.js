@@ -8,10 +8,11 @@ const { load, save, add, move, label } = require('./state')
 const notifications = require('./notifications')
 
 const sidebar = 216
-const dir = path.join(app.getPath('appData'), app.name)
+const dir = app.getPath('userData')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-app.setPath('userData', dir)
 app.commandLine.appendSwitch('disable-gpu-rasterization')
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
 
 let win
 let state
@@ -54,7 +55,7 @@ function trimLater(service) {
   service.trim = setTimeout(() => {
     const wc = service.view.webContents
     if (!wc.isDestroyed() && !wc.isCrashed() && service.id !== state.active) wc.send('trim', true)
-  }, 4000)
+  }, 10000)
 }
 
 function showWindow() {
