@@ -1,5 +1,5 @@
 'use strict'
-// 項目3。隠して5分を過ぎると Chromium はタイマーを1分に1回まで絞る。それを越えて見る。
+// 項目3。隠して長くたつと Chromium はタイマーをさらに絞る。7分間、1分ごとに数える。
 const { js, loaded, sleep, get } = require('./lib')
 exports.main = async ({ services, log }) => {
   for (const s of services) await loaded(s)

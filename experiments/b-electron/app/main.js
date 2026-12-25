@@ -20,7 +20,10 @@ app.setPath('crashDumps', path.join(config.dataDir, 'Crashpad'))
 app.setAppLogsPath(path.join(config.dataDir, 'logs'))
 // 常駐は「隠れているが、タイマーは絞らない」にする。backgroundThrottling: false だと、
 // 隠したページが visible のままになり、描画も 60fps で続く（evidence/proto-b）。
-if (policy === 'active') app.commandLine.appendSwitch('disable-background-timer-throttling')
+if (policy === 'active') {
+  app.commandLine.appendSwitch('disable-background-timer-throttling')
+  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+}
 // probe 用の追加項目。計測では使わない。
 for (const [name, value] of Object.entries(config.switches ?? {})) app.commandLine.appendSwitch(name, value)
 if (!app.requestSingleInstanceLock()) { log('duplicate'); app.exit(3) }

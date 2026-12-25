@@ -17,15 +17,19 @@ exports.main = async ({ services, config, log, electron: { Notification } }) => 
     out.swAfterIdle = await get(host.port, `/send?service=${name}&via=sw`)
     await sleep(2000)
   }
-  for (const via of ['page', 'registration', 'sw']) {
+  for (const via of config.vias ?? ['page', 'registration', 'sw']) {
     log('send', { via })
     out[via] = await get(host.port, `/send?service=${name}&n=3&gap=1500&via=${via}`)
     await sleep(3000)
   }
   // 同じ origin を別の保存領域で開いたとき、同じ tag の通知が互いを消さないか。
   if (twin) {
-    for (const s of [services[0], twin]) await js(s, `new Notification('collision ${s.id}', { tag: 'same-tag', body: 'x' }); 1`)
-    await sleep(2000)
+    const pair = async (label, code, gap) => {
+      for (const s of [services[0], twin]) { await js(s, code(`${label} ${s.id}`)); await sleep(gap) }
+      await sleep(2000)
+    }
+    await pair('page', (title) => `new Notification('${title}', { tag: 'same-page' }); 1`, 3000)
+    await pair('bridge', (title) => `navigator.serviceWorker.ready.then((r) => r.showNotification('${title}', { tag: 'same-bridge' })).then(() => 1)`, 0)
   }
   out.delivered = (await Notification.getHistory()).map((n) => ({ title: n.title, body: n.body, group: n.groupId }))
   return out
