@@ -26,7 +26,9 @@ scripts/machine-lock build -- experiments/c-cef/build-app
 | `style` | `alloy`（既定）、`chrome`（1サービス1窓） |
 | `switches` | Chromium の起動スイッチ。`["名前=値"]` |
 | `debugPort` | CDP のポート |
-| `realKeychain` | `true` で本物のキーチェーンを使う。既定は mock |
+| `keychain` | 本物のキーチェーンに作る項目の名前。既定は mock |
+| `realAccount` | `true` で本物のアカウント用。デバッグの口とスイッチを禁じ、マイクなどの許可を断り、URL や題名を記録しない |
+| `title` | 窓の題名 |
 | `openExternal` | `true` で外部リンクを既定のブラウザで開く。既定は記録だけ |
 
 ## 確かめる

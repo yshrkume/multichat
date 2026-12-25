@@ -1,13 +1,13 @@
 // One data folder through an engine update and back. Do cookies and localStorage, that is the logins, survive?
 //   node 9-upgrade.mjs [--keychain]    uses the real keychain, with an item name of our own.
-//   Afterwards: security delete-generic-password -s "Multichat Proto C Safe Storage"
+//   Afterwards: security delete-generic-password -s "Multichat Proto C Test Safe Storage"
 import { APP, LAB, attach, launch, serve, services, sleep, ui, until } from "./lib.mjs";
-const realKeychain = process.argv.includes("--keychain");
+const keychain = process.argv.includes("--keychain") ? "Multichat Proto C Test Safe Storage" : undefined;
 const NEXT = `${LAB}/c/try/160.0.8195.19/MultichatC.app`;
 const s = await serve("upgrade");
 const asked = () => ui("owned", "SecurityAgent");
 for (const [i, path] of [APP, APP, NEXT, NEXT, APP].entries()) {
-  const app = await launch("upgrade", { services: services(), realKeychain }, { keep: i > 0, path });
+  const app = await launch("upgrade", { services: services(), keychain }, { keep: i > 0, path });
   try {
     await until("load or keychain prompt", () => app.events("loaded").length === 5 || asked()); await sleep(1500);
     if (asked()) { console.log("macOS ASKED", asked()); process.kill(app.pid, "SIGKILL"); break; }

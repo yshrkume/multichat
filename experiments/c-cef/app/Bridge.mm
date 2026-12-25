@@ -2,6 +2,7 @@
 #import <UserNotifications/UserNotifications.h>
 #include <crt_externs.h>
 #import <objc/runtime.h>
+#include <atomic>
 
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
@@ -9,6 +10,7 @@
 #include "include/cef_client.h"
 #include "include/cef_parser.h"
 #include "include/cef_request_context.h"
+#include "include/cef_version.h"
 #include "include/wrapper/cef_library_loader.h"
 
 @interface MCApplication () <CefAppProtocol> {
@@ -66,11 +68,12 @@ class Client : public CefClient,
                public CefLoadHandler,
                public CefDisplayHandler,
                public CefRequestHandler,
+               public CefResourceRequestHandler,
                public CefPermissionHandler,
                public CefDownloadHandler {
  public:
-  Client(MCEventHandler handler, std::string host, NSString *downloads)
-      : handler_([handler copy]), host_(std::move(host)), downloads_(downloads) {}
+  Client(MCEventHandler handler, std::string host, NSString *downloads, bool refuse)
+      : handler_([handler copy]), host_(std::move(host)), downloads_(downloads), refuse_(refuse) {}
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -83,11 +86,12 @@ class Client : public CefClient,
 
   bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString &url,
                      const CefString &, WindowOpenDisposition disposition, bool gesture,
-                     const CefPopupFeatures &, CefWindowInfo &, CefRefPtr<CefClient> &,
+                     const CefPopupFeatures &, CefWindowInfo &info, CefRefPtr<CefClient> &,
                      CefBrowserSettings &, CefRefPtr<CefDictionaryValue> &, bool *) override {
     // window.open with a size is a login or call popup and keeps its opener. Other
-    // new windows that leave the service's host are links for the default browser.
-    bool own = disposition == CEF_WOD_NEW_POPUP || HostOf(url) == host_ || url.ToString() == "about:blank";
+    // new windows that leave the service's site are links for the default browser.
+    bool own = disposition == CEF_WOD_NEW_POPUP || SiteOf(HostOf(url)) == SiteOf(host_) || url.ToString() == "about:blank";
+    if (own && info.bounds.width == 0) info.bounds = CefRect(200, 120, 900, 700);
     Emit(own ? @"popup" : @"external",
          @{@"url" : ToNS(url), @"disposition" : @(disposition), @"gesture" : @(gesture)});
     return !own;
@@ -138,14 +142,14 @@ class Client : public CefClient,
   bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString &origin, uint32_t want,
                               CefRefPtr<CefPermissionPromptCallback> cb) override {
     Emit(@"permission", @{@"origin" : ToNS(origin), @"want" : @(want)});
-    cb->Continue(CEF_PERMISSION_RESULT_ACCEPT);
+    cb->Continue(refuse_ ? CEF_PERMISSION_RESULT_DENY : CEF_PERMISSION_RESULT_ACCEPT);
     return true;
   }
   bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame>, const CefString &origin,
                                       uint32_t want, CefRefPtr<CefMediaAccessCallback> cb) override {
     Emit(@"media-access", @{@"origin" : ToNS(origin), @"want" : @(want)});
     if (b->GetHost()->GetRuntimeStyle() == CEF_RUNTIME_STYLE_CHROME) return false;  // Chrome asks by itself.
-    cb->Continue(want);
+    refuse_ ? cb->Cancel() : cb->Continue(want);
     return true;
   }
 
@@ -161,6 +165,24 @@ class Client : public CefClient,
     }
   }
 
+  // Watches the first navigation only, to report the User-Agent that is really sent.
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>,
+                                                                 bool navigation, bool, const CefString &, bool &) override {
+    return navigation && !agent_seen_.exchange(true) ? this : nullptr;
+  }
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+                                   CefRefPtr<CefCallback>) override {
+    NSString *agent = ToNS(request->GetHeaderByName("User-Agent"));
+    dispatch_async(dispatch_get_main_queue(), ^{ Emit(@"agent", @{@"agent" : agent}); });
+    return RV_CONTINUE;
+  }
+
+  // The last two labels: enough for google.com, slack.com and the like, wrong for co.jp.
+  static std::string SiteOf(const std::string &host) {
+    size_t dot = host.rfind('.');
+    if (dot != std::string::npos && dot > 0) dot = host.rfind('.', dot - 1);
+    return dot == std::string::npos ? host : host.substr(dot + 1);
+  }
   static std::string HostOf(const CefString &url) {
     CefURLParts parts;
     return CefParseURL(url, parts) ? CefString(&parts.host).ToString() : "";
@@ -173,6 +195,8 @@ class Client : public CefClient,
   MCEventHandler handler_;
   std::string host_;
   NSString *downloads_;
+  bool refuse_;
+  std::atomic<bool> agent_seen_ = false;
   CefRefPtr<CefBrowser> main_;
   IMPLEMENT_REFCOUNTING(Client);
 };
@@ -264,21 +288,25 @@ static CefScopedLibraryLoader *gLoader;
   gLoader = new CefScopedLibraryLoader;
   return gLoader->LoadInMain();
 }
++ (NSString *)engine { return @CEF_VERSION; }
 + (BOOL)startWithRootPath:(NSString *)root
                  switches:(NSArray<NSString *> *)switches
+             keychainItem:(NSString *)keychainItem
+                      log:(BOOL)log
                 debugPort:(int)debugPort
                     ready:(dispatch_block_t)ready {
   CefSettings settings;
   // Chrome's bootstrap would treat "--config <path>" as a page to open.
   settings.command_line_args_disabled = true;
   settings.remote_debugging_port = debugPort;
-  settings.log_severity = LOGSEVERITY_WARNING;
+  settings.disable_signal_handlers = true;  // Chromium's SIGTERM handler exits without saving cookies.
+  settings.log_severity = log ? LOGSEVERITY_WARNING : LOGSEVERITY_DISABLE;
   CefString(&settings.root_cache_path) = root.UTF8String;
   CefString(&settings.cache_path) = [root stringByAppendingPathComponent:@"Default"].UTF8String;
   CefString(&settings.log_file) = [root stringByAppendingPathComponent:@"cef.log"].UTF8String;
   // Without a name of its own the key is "Chromium Safe Storage", shared with every CEF app,
   // and reading another app's item raises a keychain prompt.
-  CefString(&settings.keychain_service_name) = "Multichat Proto C Safe Storage";
+  CefString(&settings.keychain_service_name) = keychainItem.UTF8String;
   CefString(&settings.keychain_account_name) = "Multichat Proto C";
   CefMainArgs args(*_NSGetArgc(), *_NSGetArgv());
   return CefInitialize(args, settings, new App(switches, ready), nullptr);
@@ -311,6 +339,7 @@ static CefScopedLibraryLoader *gLoader;
                        url:(NSString *)url
                  cachePath:(NSString *)cachePath
                chromeStyle:(BOOL)chromeStyle
+         refusePermissions:(BOOL)refuse
                    handler:(MCEventHandler)handler {
   if ((self = [super init])) {
     _identifier = [identifier copy];
@@ -321,7 +350,7 @@ static CefScopedLibraryLoader *gLoader;
     CefString(&settings.cache_path) = cachePath.UTF8String;
     _context = CefRequestContext::CreateContext(settings, new ContextHandler(url.UTF8String));
     _client = new Client(handler, Client::HostOf(url.UTF8String),
-                         [cachePath stringByAppendingPathComponent:@"Downloads"]);
+                         [cachePath stringByAppendingPathComponent:@"Downloads"], refuse);
   }
   return self;
 }

@@ -12,8 +12,11 @@ typedef void (^MCEventHandler)(NSString *event, NSDictionary<NSString *, id> *in
 @interface MCRuntime : NSObject
 /// Loads the framework. Must run before any other call.
 + (BOOL)loadFramework;
+@property(class, readonly) NSString *engine;
 + (BOOL)startWithRootPath:(NSString *)root
                  switches:(NSArray<NSString *> *)switches
+             keychainItem:(NSString *)keychainItem
+                      log:(BOOL)log
                 debugPort:(int)debugPort
                     ready:(dispatch_block_t)ready;
 /// Sends Chromium's notifications through UserNotifications. Call before `start`.
@@ -36,6 +39,7 @@ typedef void (^MCEventHandler)(NSString *event, NSDictionary<NSString *, id> *in
                        url:(NSString *)url
                  cachePath:(NSString *)cachePath
                chromeStyle:(BOOL)chromeStyle
+         refusePermissions:(BOOL)refuse
                    handler:(MCEventHandler)handler;
 - (void)openInView:(nullable NSView *)parent bounds:(NSRect)bounds;
 - (void)close;

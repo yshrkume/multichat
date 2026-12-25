@@ -15,14 +15,21 @@ struct Config: Decodable {
     var hide: Hide?
     var switches: [String]?
     var debugPort: Int32?
-    var realKeychain: Bool?
+    var keychain: String?  // Name of the keychain item that holds the cookie key. Without it, a mock.
+    /// For signing in for real: no test switches, no debugging port, refuses permission requests,
+    /// and logs only what happened, never addresses, titles or tags.
+    var realAccount: Bool?
+    var title: String?
     var openExternal: Bool?
     var clickNotifications: Bool?
 }
 
 final class Log {
     private let file: FileHandle
-    init(_ path: String) {
+    private let only: (events: Set<String>, fields: Set<String>)?
+    init(_ path: String, redacted: Bool) {
+        only = redacted ? (["launched", "agent", "loaded", "gone", "recovered", "notification", "unread", "quit"],
+                           ["pid", "engine", "agent", "service", "count"]) : nil
         try? FileManager.default.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
@@ -30,7 +37,8 @@ final class Log {
         file.seekToEndOfFile()
     }
     func write(_ event: String, _ fields: [String: Any] = [:]) {
-        var row = fields
+        if let only, !only.events.contains(event) { return }
+        var row = fields.filter { only?.fields.contains($0.key) ?? true }
         row["t"] = Date().timeIntervalSince1970 * 1000
         row["event"] = event
         file.write(try! JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) + Data("\n".utf8))
@@ -52,7 +60,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     init(_ config: Config) {
         self.config = config
-        log = Log(config.log)
+        log = Log(config.log, redacted: config.realAccount == true)
     }
 
     func start() {
@@ -72,7 +80,11 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         window = NSWindow(contentRect: NSRect(x: 120, y: 80, width: 1280, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Multichat C"
+        window.title = config.title ?? "Multichat C"
+        if config.realAccount == true {
+            window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
+            window.center()
+        }
         window.isReleasedWhenClosed = false
         window.delegate = self
         if !chrome { window.makeKeyAndOrderFront(nil) }
@@ -87,7 +99,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         for s in config.services {
             services.append(MCService(id: s.id, url: s.url, cachePath: config.dataDir + "/cef/" + s.id,
-                                      chromeStyle: chrome) { [weak self] event, info in
+                                      chromeStyle: chrome, refusePermissions: config.realAccount == true) { [weak self] event, info in
                 self?.handle(s.id, event, info)
             })
         }
@@ -169,13 +181,20 @@ guard let i = CommandLine.arguments.firstIndex(of: "--config"), i + 1 < CommandL
     fatalError("usage: --config <config.json>")
 }
 let config = try JSONDecoder().decode(Config.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1])))
+if config.realAccount == true {
+    precondition(config.keychain != nil && config.switches == nil && config.debugPort == nil, "not allowed with realAccount")
+}
 precondition(MCRuntime.loadFramework(), "CEF framework missing")
 // After a crash macOS asks whether to reopen the windows, and that dialog blocks the whole app.
 UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
 let app = MCApplication.shared as! MCApplication
 let shell = Shell(config)
-shell.log.write("launched", ["pid": ProcessInfo.processInfo.processIdentifier])
+shell.log.write("launched", ["pid": ProcessInfo.processInfo.processIdentifier, "engine": MCRuntime.engine])
 app.onTerminate = { shell.quit() }
+signal(SIGTERM, SIG_IGN)
+let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+sigterm.setEventHandler { shell.quit() }
+sigterm.resume()
 
 MCRuntime.bridgeNotifications { event, info, error in
     let id = (info["notificationId"] as? String) ?? ""
@@ -204,14 +223,15 @@ UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound
 }
 
 var switches = config.switches ?? []
-if config.realKeychain != true { switches.append("use-mock-keychain") }
+if config.keychain == nil { switches.append("use-mock-keychain") }
 if config.policy == .active {
     switches += ["disable-background-timer-throttling", "disable-renderer-backgrounding",
                  "disable-backgrounding-occluded-windows"]
 }
 let root = config.dataDir + "/cef"
 try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
-guard MCRuntime.start(withRootPath: root, switches: switches, debugPort: config.debugPort ?? 0, ready: { shell.start() })
+guard MCRuntime.start(withRootPath: root, switches: switches, keychainItem: config.keychain ?? "Multichat Proto C",
+                      log: config.realAccount != true, debugPort: config.debugPort ?? 0, ready: { shell.start() })
 else { fatalError("CefInitialize failed") }
 MCRuntime.run()
 // Profiles write cookies and localStorage when their last reference goes, which must be before shutdown.
