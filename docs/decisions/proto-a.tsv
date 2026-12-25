@@ -1,0 +1,4 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T02:06:47Z	frame	公開 API だけで作り、私的 API が要る場面は README に列挙する	長く保守でき、公証とも両立する範囲を先に知りたいから	experiments/a-webkit/main.swift	着手
+2026-12-25T02:06:47Z	setup	通知の許可は、本文に ProtoA を含む通知だけを AX で探して押した。画面にあった sfltool の管理者許可には触っていない	持ち主のほかの画面に入力しないため。キー入力も自分の PID 宛てだけにする	~/multichat-lab/a/raw/basic.jsonl の notificationAuthorization	granted true
+2026-12-25T02:06:47Z	setup	ATS の例外を NSExceptionDomains の localhost（サブドメイン込み）で開けた	NSAllowsLocalNetworking では http://s1.localhost が NSURLErrorDomain -1022 で止まった	~/multichat-lab/a/raw/basic.jsonl の failed	本番のサービスは HTTPS なので不要

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Build and sign ProtoA.app.
+#
+#   usage: experiments/a-webkit/build [output directory]
+#
+# Default output: ~/multichat-lab/a. Run it under scripts/machine-lock build.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+OUT=${1:-$HOME/multichat-lab/a}
+APP=$OUT/ProtoA.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
+cp "$HERE/bridge.js" "$APP/Contents/Resources/bridge.js"
+xcrun --sdk macosx swiftc -O -swift-version 5 -enable-bare-slash-regex -target arm64-apple-macos27.0 \
+  -o "$APP/Contents/MacOS/ProtoA" "$HERE/main.swift"
+codesign --force --options runtime --timestamp=none \
+  --sign "Developer ID Application: Yasuhiro Kume (PA6YASKM84)" \
+  --entitlements "$HERE/entitlements.plist" "$APP"
+codesign --verify --strict "$APP"
+echo "$APP"
