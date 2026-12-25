@@ -29,7 +29,7 @@ Ferdium 7.1.2、Ferdium 7.2.3、Chrome のタブを、持ち主の環境から�
 ```sh
 scripts/machine-lock build -- bench/targets/build-ferdium 7.1.2     # 先に公式の dmg を ~/multichat-lab/ferdium-7.1.2/ に置く
 bench/targets/owner-state save ~/multichat-lab/owner-state/before.json
-scripts/machine-lock measure -- bench/targets/target audit ferdium-7.1.2   # 初めての版だけ。持ち主のデータに触れたプロセスを殺す
+scripts/machine-lock measure -- bench/targets/target audit ferdium-7.1.2   # 初めての版だけ。持ち主のデータに触れたプロセスを殺し、あれば失敗で終わる
 scripts/machine-lock measure -- bench/targets/target start ferdium-7.1.2 --policy active
 bench/targets/target stop ferdium-7.1.2
 bench/targets/owner-state diff ~/multichat-lab/owner-state/before.json ~/multichat-lab/owner-state/after.json

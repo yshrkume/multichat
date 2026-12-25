@@ -16,10 +16,13 @@ copy-login gives the Ferdium TO the cookies and site data of the Ferdium FROM, s
 login serves both. TO keeps what it had in Partitions.previous.
 --debug opens a DevTools port on loopback. Do not measure with it.
 audit runs the target for a minute under a sandbox that kills any process touching the
-owner's Ferdium and Chrome data, and lists the processes that ended. Run it before the
-first start.
+owner's Ferdium and Chrome data. It lists the processes that ended and the crash reports
+macOS wrote for them, and fails if there is a report or the app itself ended. Run it before
+the first start.
 """
 import argparse
+import datetime
+import glob
 import json
 import os
 import plistlib
@@ -37,6 +40,7 @@ import owner
 from common import LAB, RELEASES, ferdium_app
 
 CHROME = "/Applications/Google Chrome.app"
+REPORTS = os.path.expanduser("~/Library/Logs/DiagnosticReports")
 NAMES = [f"ferdium-{version}" for version in RELEASES] + ["chrome"]
 SERVICES = {
     "test": [(f"S{n}", "franz-custom-website", f"http://s{n}.localhost:47100/", {}) for n in range(1, 6)],
@@ -101,9 +105,9 @@ def merge_json(path, change):
         json.dump(value, file, indent=2)
 
 
-def kill(pid):
+def kill(pid, how=signal.SIGKILL):
     try:
-        os.kill(pid, signal.SIGKILL)
+        os.kill(pid, how)
     except ProcessLookupError:
         pass
 
@@ -123,9 +127,29 @@ def nested(value, *keys):
     return value
 
 
-def service_id(url):
-    """Names the service's cookie folder in Ferdium, so it is the same in every version."""
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, url.split("?")[0]))
+def crash_reports(folder, since, app, main, pids):
+    """Reports macOS wrote after since for this app: every crash of its processes, and every sandbox kill.
+
+    macOS stops writing them after a few dozen for one program name, so many kills can show as fewer.
+    """
+    found = []
+    for path in glob.glob(os.path.join(folder, "*.ips")):
+        if os.path.getmtime(path) < since:
+            continue
+        with open(path) as file:
+            header, _, body = file.read().partition("\n")
+        try:
+            report = json.loads(body)
+            captured = datetime.datetime.strptime(report["captureTime"], "%Y-%m-%d %H:%M:%S.%f %z").timestamp()
+        except (ValueError, KeyError):
+            continue  # Other kinds of report share the folder.
+        reason = report.get("termination", {}).get("namespace")
+        ours = report.get("pid") in pids or main and main in (report.get("pid"), report.get("parentPid"))
+        # A kill in a grandchild, or before the first look at the children, has only its path to go by.
+        ours = ours or reason == "SANDBOX" and f"/{os.path.basename(app)}/" in report.get("procPath", "")
+        if ours and captured >= since:
+            found.append({"pid": report.get("pid"), "process": report.get("procName"), "reason": reason, "report": path})
+    return found
 
 
 class Target:
@@ -133,8 +157,13 @@ class Target:
         self.name = name
         self.services = services
         self.list = SERVICES[services]
+        # Ferdium names a service's cookie folder and the open service by id. The id comes from the
+        # address in the table, so it is the same in every version and whatever --urls says.
+        self.ids = [str(uuid.uuid5(uuid.NAMESPACE_URL, url)) for _, _, url, _ in self.list]
         if urls:
-            self.list = [(f"S{n}", "franz-custom-website", url, {}) for n, url in enumerate(urls, 1)]
+            if services != "test" or len(urls) > len(self.list):
+                sys.exit(f"target: --urls replaces up to {len(self.list)} test services")
+            self.list = [(name, recipe, url, extra) for (name, recipe, _, extra), url in zip(self.list, urls)]
         self.home = os.path.join(LAB, name)
         self.data = os.path.join(self.home, "data", services)
         self.confined = False
@@ -149,9 +178,12 @@ class Target:
         lines = (line.strip().split(" ", 1) for line in out.splitlines())
         return [int(pid) for pid, command in lines if self.owns(command)]
 
-    def launch(self, policy, debug):
+    def check_stopped(self):
         if running := self.pids():
             sys.exit(f"target: {self.name} already runs as {running}")
+
+    def launch(self, policy, debug):
+        self.check_stopped()
         os.makedirs(self.data, exist_ok=True)
         marker = os.path.join(self.data, "DevToolsActivePort")
         if os.path.exists(marker):
@@ -166,7 +198,11 @@ class Target:
             variables = [part for key, value in self.environment().items() for part in ("--env", f"{key}={value}")]
             subprocess.run(["open", "-n", *variables, "-a", self.app, "--args", *arguments], check=True)
         pid = wait_for(self.pids, 30, f"{self.name} to start")[0]
-        self.check_data_dir(pid)
+        try:
+            self.check_data_dir(pid)
+        except BaseException:
+            kill(pid)
+            raise
         return pid
 
     def check_data_dir(self, pid):
@@ -187,7 +223,7 @@ class Target:
 
     def stop(self):
         for pid in self.pids():
-            os.kill(pid, signal.SIGTERM)
+            kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 20
         while pids := self.pids():
             if time.monotonic() > deadline:
@@ -197,16 +233,18 @@ class Target:
             time.sleep(0.1)
 
     def start(self, policy, debug):
+        self.check_stopped()
         self.prepare(policy)
         version = self.version()
         pid = self.launch(policy, debug)
         try:
             self.settle(policy)
+            details = self.details()
         except BaseException:
             self.stop()
             raise
         record = {"t": round(time.time() * 1000), "name": self.name, "version": version, "pid": pid, "policy": policy,
-                  "services": self.services, "dataDir": self.data, **self.details()}
+                  "services": self.services, "dataDir": self.data, **details}
         with open(os.path.join(self.home, "launches.jsonl"), "a") as file:
             file.write(json.dumps(record) + "\n")
         return record
@@ -216,18 +254,29 @@ class Target:
 
     def audit(self):
         self.confined = True
-        record = self.start("active", debug=False)
-        seen = {}
+        began = time.time()
+        try:
+            record = self.start("active", debug=False)
+        except SystemExit as error:
+            time.sleep(10)
+            return {"name": self.name, "passed": False, "error": str(error),
+                    "crash_reports": crash_reports(REPORTS, began, self.app, None, set())}
+        first, last, alive = {}, {}, {}
         # Ferdium asks for its permissions 30 seconds after the window opens.
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
+        while (elapsed := time.time() - began) < 60 + record["t"] / 1000 - began:
             alive = self.children(record["pid"])
-            seen.update(alive)
+            for pid in alive:
+                first.setdefault(pid, elapsed)
+                last[pid] = (elapsed, alive[pid])
             time.sleep(0.2)
         survived = record["pid"] in self.pids()
         self.stop()
-        return {**record, "survived": survived, "children": sorted(alive.values()),
-                "ended_early": sorted(kind for pid, kind in seen.items() if pid not in alive)}
+        time.sleep(10)  # macOS writes a crash report a few seconds after the crash.
+        reports = crash_reports(REPORTS, began, self.app, record["pid"], set(last))
+        return {**record, "passed": survived and not reports, "survived": survived, "crash_reports": reports,
+                "children": sorted(alive.values()),
+                "ended_early": [{"pid": pid, "kind": kind, "from_s": round(first[pid], 1), "to_s": round(until, 1)}
+                                for pid, (until, kind) in last.items() if pid not in alive]}
 
     @staticmethod
     def children(pid):
@@ -299,13 +348,13 @@ class Ferdium(Target):
         shutil.copytree(self.ui_state, os.path.join(self.data, "Local Storage"))
         with sqlite3.connect(os.path.join(self.data, "server.sqlite")) as database:
             database.execute("DELETE FROM services")
-            for order, (name, recipe, url, extra) in enumerate(self.list):
+            for order, (identifier, (name, recipe, url, extra)) in enumerate(zip(self.ids, self.list)):
                 settings = {"name": name, "recipeId": recipe, "order": order, "isEnabled": True,
                             **extra, **service_settings}
                 if recipe == "franz-custom-website":
                     settings["customUrl"] = url
                 database.execute("INSERT INTO services (serviceId, name, recipeId, settings) VALUES (?, ?, ?, ?)",
-                                 (service_id(url), name, recipe, json.dumps(settings)))
+                                 (identifier, name, recipe, json.dumps(settings)))
 
     def log_in(self):
         """Choose "use Ferdium without an account" once and keep the window's state.
@@ -313,26 +362,23 @@ class Ferdium(Target):
         Every start restores that state, so the first service is always the open one.
         """
         self.launch("active", debug=True)
-        number = cdp.port(self.data)
-        deadline = time.monotonic() + 60
-        while True:
-            page = next((p for p in cdp.pages(number) if p["type"] == "page"), None)
-            if page and cdp.evaluate(page, "Boolean(window.ferdium?.stores?.settings?.loaded)"):
-                break
-            if time.monotonic() > deadline:
-                self.stop()
-                sys.exit(f"target: {self.name} did not finish loading")
-            time.sleep(0.5)
-        # Without the active service, a start with hibernation leaves even the first one asleep.
-        active = json.dumps({"activeService": service_id(self.list[0][2])})
-        cdp.evaluate(page, f"localStorage.setItem('authToken', {json.dumps(LOCAL_TOKEN)});"
-                           f"localStorage.setItem('service', {json.dumps(active)})")
-        while not os.path.exists(os.path.join(self.data, "server.sqlite")):
-            time.sleep(0.2)
-        time.sleep(3)
-        self.stop()
+        try:
+            number = cdp.port(self.data)
+            page = wait_for(lambda: self.loaded_page(number), 60, f"{self.name} to load")
+            # Without the active service, a start with hibernation leaves even the first one asleep.
+            active = json.dumps({"activeService": self.ids[0]})
+            cdp.evaluate(page, f"localStorage.setItem('authToken', {json.dumps(LOCAL_TOKEN)});"
+                               f"localStorage.setItem('service', {json.dumps(active)})")
+            wait_for(lambda: os.path.exists(os.path.join(self.data, "server.sqlite")), 60, "server.sqlite to appear")
+            time.sleep(3)
+        finally:
+            self.stop()
         shutil.copytree(os.path.join(self.data, "Local Storage"), self.ui_state)
 
+    @staticmethod
+    def loaded_page(number):
+        page = next((p for p in cdp.pages(number) if p["type"] == "page"), None)
+        return page if page and cdp.evaluate(page, "Boolean(window.ferdium?.stores?.settings?.loaded)") else None
 
     def copy_login(self, source):
         if self.pids() or source.pids():
@@ -401,11 +447,13 @@ class Chrome(Target):
 
         def preferences(state):
             allowed = nested(state, "profile", "content_settings", "exceptions", "notifications")
-            for _, _, url, _ in SERVICES["test"]:
-                allowed[f"{url.rstrip('/')},*"] = {"setting": 1}
+            for _, _, url, _ in self.list:
+                scheme, _, host = url.split("/")[:3]
+                allowed[f"{scheme}//{host},*"] = {"setting": 1}
 
         merge_json(os.path.join(self.data, "Local State"), local_state)
-        merge_json(os.path.join(self.data, "Default", "Preferences"), preferences)
+        if self.services == "test":
+            merge_json(os.path.join(self.data, "Default", "Preferences"), preferences)
 
 
 def make(name, services="test", urls=None):
@@ -430,18 +478,20 @@ def main():
         make(options.name).stop()
     elif options.action == "prepare":
         target = make(options.name, options.services, options.urls)
-        if running := target.pids():
-            sys.exit(f"target: {options.name} already runs as {running}")
+        target.check_stopped()
         target.prepare(options.policy)
         print(json.dumps({"name": options.name, "version": target.version(), "policy": options.policy}))
     elif options.action == "copy-login":
-        if not options.to or options.name == "chrome":
-            parser.error("copy-login needs two Ferdium names")
+        if not options.to or "chrome" in (options.name, options.to) or options.name == options.to:
+            parser.error("copy-login needs two different Ferdium names")
         make(options.to, options.services).copy_login(make(options.name, options.services))
     elif options.action == "audit":
-        print(json.dumps(make(options.name, options.services).audit(), indent=2))
+        result = make(options.name, options.services).audit()
+        print(json.dumps(result, indent=2))
+        if not result["passed"]:
+            sys.exit(f"target: {options.name} failed the audit")
     else:
-        print(json.dumps(make(options.name, options.services).start(options.policy, options.debug)))
+        print(json.dumps(make(options.name, options.services, options.urls).start(options.policy, options.debug)))
 
 
 if __name__ == "__main__":
