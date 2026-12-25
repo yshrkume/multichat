@@ -1,4 +1,4 @@
-# Multichat 0.1.0 の検証
+# Multichat 0.1.1 の検証
 
 Mac mini、macOS 27.0.1、Apple Silicon。製品と検証用のアプリには別の bundle identifier を使った。判定条件は [仕様](../docs/brief.md) のまま。
 
@@ -10,7 +10,8 @@ Mac mini、macOS 27.0.1、Apple Silicon。製品と検証用のアプリには�
 - Gmail の描画プロセスを強制終了し、別 PID で同じ模擬ページに戻った。他の4件の PID は変わらなかった。
 - Gmail をもう1件追加し、5番目に移動。終了して開き直すと6件の順番と選択が復元された。
 - ⌘3 で Chatwork へ切り替わった。復帰イベントを発生させても入力の代わりに保持したページ内の変数は残り、同一サイトのログアウト画面への移動でバッジが消えた。
-- 検証記録は `evidence/raw/product/20261225-233726/` の first.log、restore.log、sidebar.png。実際のスリープやネットワーク切断は再現していない。
+- ループバックの WebSocket 接続をサーバー側で強制切断して復帰イベントを発生させた。サービス自体が接続し直さない場合、60秒以内にページが再読み込みされた。Worker の接続や切断イベントのない停止は対象外。
+- 検証記録は `evidence/raw/product/20261225-234611/` の first.log、restore.log、sidebar.png。実際のスリープやネットワーク切断は再現していない。
 
 ## 合格判定の範囲
 
