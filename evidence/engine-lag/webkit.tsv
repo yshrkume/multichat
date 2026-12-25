@@ -1,0 +1,10 @@
+released	name	webkit_bugs	new_bugs	found_upstream	median_days	worst_days	url
+2026-06-29	macOS 26.5.2	31	31	20	0.0	130.7	https://support.apple.com/en-us/127595
+2026-07-27	macOS 26.6	9	9	8	12.5	69.1	https://support.apple.com/en-us/128067
+2026-08-06	macOS 26.6.1	0	0	0	-	-	https://support.apple.com/en-us/148170
+2026-08-17	macOS 26.6.2	23	23	18	0.0	47.1	https://support.apple.com/en-us/148281
+2026-09-14	macOS 27	5	4	4	125.7	206.7	https://support.apple.com/en-us/149035
+2026-10-26	macOS 27.2	33	33	27	0.0	0.0	https://support.apple.com/en-us/149521
+2026-11-09	macOS 27.2.1	0	0	0	-	-	https://support.apple.com/en-us/149718
+2026-12-14	macOS 27.3	30	30	21	0.0	60.4	https://support.apple.com/en-us/150143
+2026-12-21	macOS 27.3.1	1	1	0	-	-	https://support.apple.com/en-us/150285
