@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Apple Silicon 版をビルドし、公証済みのアプリを入れ替える。"""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+DIST = HERE / "dist"
+PIN = HERE / "electron.json"
+APP = DIST / "Multichat.app"
+ID = "com.yshrkume.multichat"
+INSTALLED = Path("/Applications") / APP.name
+BACKUP = INSTALLED.parent / ".Multichat-rollback" / APP.name
+
+
+def command(*args):
+    # OS の出力には署名者名や認証情報が含まれ得る。
+    proc = subprocess.run(args, capture_output=True)
+    if proc.returncode:
+        sys.exit(f"{args[0]} {args[1]} に失敗しました (exit {proc.returncode})")
+    return proc.stdout
+
+
+def download(url, *args):
+    return command("curl", "-q", "-fsSL", "--proto", "=https", "--retry", "2",
+                   "--max-time", "300", *args, url)
+
+
+def latest():
+    version = json.loads(download("https://registry.npmjs.org/electron/latest"))["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        sys.exit("Electron の安定版を確認できません")
+    return version
+
+
+def rename(src, dst, swap):
+    # 同じボリューム上で一括交換。初回は既存のファイルを上書きしない。
+    flag = 2 if swap else 4  # RENAME_SWAP / RENAME_EXCL
+    if ctypes.CDLL(None, use_errno=True).renamex_np(os.fsencode(src), os.fsencode(dst), flag):
+        raise OSError(ctypes.get_errno(), "アプリの入れ替えに失敗しました")
+
+
+def check(app, bundle=ID, notarized=False):
+    if app.is_symlink() or not app.is_dir():
+        sys.exit(f"アプリが見つかりません、またはリンクです {app}")
+    command("codesign", "--verify", "--deep", "--strict", "-R",
+            f'=anchor apple generic and identifier "{bundle}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', app)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    if info["CFBundleIdentifier"] != bundle or not info.get("ElectronAsarIntegrity"):
+        sys.exit("bundle identifier または asar の整合性情報が不正です")
+    framework = app / "Contents/Frameworks/Electron Framework.framework/Resources/Info.plist"
+    version = plistlib.loads(framework.read_bytes())["CFBundleVersion"]
+    if notarized:
+        command("xcrun", "stapler", "validate", app)
+        command("spctl", "--assess", "--type", "execute", app)
+    print(f"{app}  {info['CFBundleShortVersionString']}  Electron {version}", flush=True)
+    return version
+
+
+def build(update, verify, dry):
+    pin = json.loads(PIN.read_text())
+    version = latest() if update else pin["version"]
+    name = "Multichat Verify" if verify else "Multichat"
+    bundle = ID + ".verify" if verify else ID
+    url = f"https://github.com/electron/electron/releases/download/v{version}/"
+    archive = DIST / f"electron-v{version}-darwin-arm64.zip"
+    if update:
+        checksums = download(url + "SHASUMS256.txt").decode()
+        match = re.search(r"^([0-9a-f]{64}) [ *]" + re.escape(archive.name) + "$", checksums, re.M)
+        if not match or (version == pin["version"] and match[1] != pin["sha256"]):
+            sys.exit("公式の SHA-256 を確認できません")
+        pin = dict(version=version, sha256=match[1])
+    print(f"{name} ({bundle})  Electron {version}  {pin['sha256']}", flush=True)
+    if dry:
+        return
+    DIST.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        stage = Path(tmp)
+        source = archive if archive.exists() else stage / archive.name
+        if not source.exists():
+            download(url + archive.name, "-o", source)
+        if hashlib.sha256(source.read_bytes()).hexdigest() != pin["sha256"]:
+            sys.exit(f"SHA-256 が一致しません {source}")
+        if source != archive:
+            source.replace(archive)
+        subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=HERE, check=True)
+        subprocess.run(["node", HERE / "build.mjs", stage, version, name, bundle],
+                       env={**os.environ, "DEBUG": ""}, check=True)
+        app = stage / f"{name}-darwin-arm64" / f"{name}.app"
+        if check(app, bundle) != version:
+            sys.exit("Electron の版が一致しません")
+        target = DIST / app.name
+        rename(app, target, target.exists())
+        if update:
+            lock = stage / PIN.name
+            lock.write_text(json.dumps(pin, indent=2) + "\n")
+            lock.replace(PIN)
+        print(target)
+
+
+def notarize(dry):
+    if check(APP) != latest():
+        sys.exit("最新の安定版で作り直してください")
+    if dry:
+        return
+    profile = os.environ.get("NOTARY_PROFILE")
+    if not profile:
+        sys.exit("NOTARY_PROFILE に notarytool のキーチェーンプロファイル名を指定してください")
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        archive = Path(tmp) / "Multichat.zip"
+        command("ditto", "-c", "-k", "--keepParent", APP, archive)
+        result = json.loads(command("xcrun", "notarytool", "submit", archive, "--keychain-profile",
+                                    profile, "--wait", "--output-format", "json"))
+        print(f"notarytool {result['status']}  {result['id']}", flush=True)
+        if result["status"] != "Accepted":
+            sys.exit("公証されませんでした")
+        command("xcrun", "stapler", "staple", APP)
+        check(APP, notarized=True)
+        # 提出用の zip にはチケットが入っていないので、配布用に作り直す。
+        output = DIST / f"Multichat-{result['id']}.zip"
+        command("ditto", "-c", "-k", "--keepParent", APP, output)
+        print(output, hashlib.sha256(output.read_bytes()).hexdigest())
+
+
+def signature(app):
+    result = subprocess.run(["codesign", "-dv", "--verbose=4", app], capture_output=True, check=True)
+    match = re.search(rb"^TeamIdentifier=([A-Z0-9]{10})$", result.stderr, re.M)
+    digest = re.search(rb"^CDHash=([a-f0-9]+)$", result.stderr, re.M)
+    if not match or not digest:
+        sys.exit("署名のチームまたはハッシュを確認できません")
+    return match[1], digest[1]
+
+
+def install(rollback, dry):
+    source = BACKUP if rollback else APP
+    if BACKUP.parent.is_symlink():
+        sys.exit("退避先がリンクです")
+    check(source, notarized=True)
+    existing = INSTALLED.exists()
+    if existing:
+        check(INSTALLED)
+        old_team, old_hash = signature(INSTALLED)
+        new_team, new_hash = signature(source)
+        if old_team != new_team:
+            sys.exit("署名のチームが一致しません")
+        if new_hash == old_hash:
+            print("同じ署名のアプリがインストール済みです")
+            return
+    if subprocess.run(["pgrep", "-x", "Multichat"], capture_output=True).returncode != 1:
+        sys.exit("Multichat を終了してから実行してください")
+    if dry:
+        return
+    BACKUP.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=BACKUP.parent) as tmp:
+        staged = BACKUP if rollback else Path(tmp) / APP.name
+        if not rollback:
+            if BACKUP.exists():
+                check(BACKUP)
+            command("ditto", APP, staged)
+            check(staged, notarized=True)
+        rename(staged, INSTALLED, existing)
+        try:
+            check(INSTALLED, notarized=True)
+            if existing and not rollback:
+                rename(staged, BACKUP, BACKUP.exists())
+        except BaseException:
+            rename(INSTALLED, staged, existing)
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["update", "build", "notarize", "assess", "install", "rollback"])
+    parser.add_argument("--verify", action="store_true", help="検証版をビルド")
+    parser.add_argument("--dry-run", action="store_true", help="変更や送信をせず事前確認だけ行う")
+    args = parser.parse_args()
+    if args.verify and args.action != "build":
+        parser.error("--verify は build 専用です")
+    if not os.environ.get("MULTICHAT_LOCK"):
+        lock = HERE.parent / "scripts/machine-lock"
+        os.execv(lock, [lock, "build", "--", HERE / "run", *sys.argv[1:]])
+    if args.action in ("build", "update"):
+        build(args.action == "update", args.verify or args.action == "update", args.dry_run)
+    elif args.action == "notarize":
+        notarize(args.dry_run)
+    elif args.action == "assess":
+        check(APP, notarized=True)
+    else:
+        install(args.action == "rollback", args.dry_run)
+
+
+if __name__ == "__main__":
+    main()
