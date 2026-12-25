@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Check bench against known answers: give the two small apps faults of known size and see the numbers move by that much.
+
+  bench/selftest [--rounds 3] [--port N]     needs bench/targets/build minwk and electron, and a GUI session
+  bench/selftest --check DIR                 judge the records of an earlier run again
+"""
+import argparse
+import json
+import os
+import statistics
+import subprocess
+import sys
+
+from benchlib import report
+from benchlib.probe import BENCH
+from benchlib.services import PORT
+from benchlib.stats import percentile
+
+FAULTS = {
+    "loaded": {"config": {"faults": {"extraMb": 100, "burnPercent": 30}}},
+    "slow": {"config": {"faults": {"switchDelayMs": 200, "launchDelayMs": 500}}, "messageDelayMs": 300},
+}
+ONCE = {
+    "nokeys": {"config": {"faults": {"ignoreKeys": True}}},
+    "crash": {"config": {"faults": {"exitAfterMs": 9000}}},
+}
+APPS = ("minwk", "electron")
+SINGLE = ("startup_ms", "memory_mib", "idle_cpu_percent")
+# Expected change against the plain app, and the allowed error.
+EXPECTED = [
+    ("loaded", "memory_mib", 100, 15),
+    ("loaded", "idle_cpu_percent", 30, 3),
+    ("slow", "switch p50", 200, 10),
+    ("slow", "switch p95", 200, 17),
+    ("slow", "startup_ms", 500, 150),
+    ("slow", "notification p50", 300, 15),
+]
+
+
+def write_targets(folder):
+    os.makedirs(folder, exist_ok=True)
+
+    def write(app, name, changes):
+        with open(os.path.join(BENCH, "targets", f"{app}.json")) as file:
+            target = {**json.load(file), "name": name, **changes}
+        path = os.path.join(folder, f"{name}.json")
+        with open(path, "w") as file:
+            json.dump(target, file, indent=2)
+        return path
+
+    repeated = [write(app, "-".join(filter(None, (app, fault))), changes)
+                for fault, changes in {"": {}, **FAULTS}.items() for app in APPS]
+    repeated.append(write("minwk", "native", {"config": {"faults": {"native": True}}, "waitLoaded": False}))
+    once = [write(app, f"{app}-{fault}", changes) for fault, changes in ONCE.items() for app in APPS]
+    return repeated, once
+
+
+def value(records, target, metric):
+    rows = [r for r in records if r["target"] == target]
+    if metric in SINGLE:
+        found = [r["value"] for r in rows if r["metric"] == metric and "error" not in r]
+        return statistics.median(found) if found else None
+    kind, percent = metric.split(" p")
+    samples = [r for r in rows if r["metric"] == f"{kind}_sample"]
+    good = [r["value"] for r in samples if "error" not in r]
+    return percentile(good, int(percent), len(samples) - len(good))
+
+
+def judge(records):
+    verdicts = []
+
+    def verdict(passed, text):
+        verdicts.append(passed)
+        print(f"{'ok  ' if passed else 'FAIL'} {text}")
+
+    for app in APPS:
+        for fault, metric, change, error in EXPECTED:
+            plain, faulty = value(records, app, metric), value(records, f"{app}-{fault}", metric)
+            if plain is None or faulty is None:
+                verdict(False, f"{app} {metric}: no number (plain {plain}, {fault} {faulty})")
+                continue
+            verdict(abs(faulty - plain - change) <= error,
+                    f"{app} {metric}: {plain:.1f} -> {faulty:.1f}, changed by {faulty - plain:+.1f}, expected {change:+} ±{error}")
+
+        rows = [r for r in records if r["target"] == f"{app}-nokeys"]
+        samples = [r for r in rows if r["metric"] == "switch_sample"]
+        errors = [r["error"] for r in rows if r["metric"] == "switch_ms" and "error" in r]
+        verdict(bool(errors or samples) and all("error" in r for r in samples) and value(records, f"{app}-nokeys", "switch p95") is None,
+                f"{app} without shortcuts: switching has no number ({errors[0] if errors else len(samples)})")
+        verdict(value(records, f"{app}-nokeys", "memory_mib") is not None, f"{app} without shortcuts: memory is still measured")
+
+        rows = [r for r in records if r["target"] == f"{app}-crash" and r["metric"] in (*SINGLE[1:], "switch_ms", "notification_ms")]
+        empty = [r for r in rows if "error" in r or r.get("p95", 0) is None]
+        verdict(len(rows) == len(empty) == 4, f"{app} that dies: {len(empty)} of {len(rows)} later steps have no number")
+
+    both = [(r["value"], r["body_ms"]) for r in records if r["metric"] == "switch_sample" and "body_ms" in r]
+    near = sum(abs(band - body) <= 17 for band, body in both)
+    missed = sum(r["metric"] == "switch_sample" and "body_error" in r for r in records)
+    verdict(near >= 0.95 * (len(both) + missed) > 0, f"body pixels agree with the band within one frame in {near} of {len(both) + missed} switches")
+    gaps = [abs(r["value"] - r["footprint_tool"]["sum_mib"]) / r["value"] for r in records if r["metric"] == "memory_mib" and "error" not in r]
+    verdict(bool(gaps) and max(gaps) <= 0.02, f"footprint agrees with /usr/bin/footprint: worst difference {100 * max(gaps, default=1):.2f}% of {len(gaps)} runs")
+    return all(verdicts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--out", default=os.path.join(os.path.dirname(BENCH), "evidence", "raw", "bench", "selftest"))
+    parser.add_argument("--check", metavar="DIR")
+    options = parser.parse_args()
+    out = options.check or options.out
+    if not options.check:
+        if os.path.exists(os.path.join(out, "records.jsonl")):
+            sys.exit(f"selftest: {out} already holds records; use --out or --check")
+        repeated, once = write_targets(os.path.join(out, "targets"))
+        common = ["--out", out, "--port", str(options.port), "--query", "weight=light", "--settle", "5", "--idle", "20", "--notifications", "10"]
+        bench = [sys.executable, os.path.join(BENCH, "bench"), "compare"]
+        subprocess.run([*bench, *once, "--rounds", "1", "--switches", "10", *common], check=True)
+        subprocess.run([*bench, *repeated, "--rounds", str(options.rounds), "--switches", "40", *common], check=True)
+    records = report.load(os.path.join(out, "records.jsonl"))
+    print(report.markdown(records))
+    sys.exit(0 if judge(records) else 1)
+
+
+if __name__ == "__main__":
+    main()

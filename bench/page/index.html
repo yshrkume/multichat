@@ -116,6 +116,15 @@ function setUnread(count) {
   if (navigator.setAppBadge) (count ? navigator.setAppBadge(count) : navigator.clearAppBadge()).catch(() => {});
 }
 
+// Reading the messages clears their notifications, as chat apps do.
+const open = [];
+async function clearNotifications() {
+  open.splice(0).forEach((notification) => notification.close());
+  if (notifyMode === "page" || !navigator.serviceWorker) return;
+  const registration = await navigator.serviceWorker.ready;
+  (await registration.getNotifications()).forEach((notification) => notification.close());
+}
+
 async function notify(message) {
   const id = message.id;
   const title = `${label} #${id}`;
@@ -123,6 +132,7 @@ async function notify(message) {
   try {
     if (notifyMode === "page") {
       const notification = new Notification(title, options);
+      open.push(notification);
       notification.onshow = () => report("notification_shown", { id });
       notification.onerror = () => report("notification_failed", { id, error: "error event" });
       notification.onclick = () => report("notification_clicked", { id });
@@ -161,6 +171,7 @@ function connect() {
       receive(message);
     } else if (message.type === "unread") {
       setUnread(message.unread);
+      clearNotifications().catch(() => {});
     }
   };
   socket.onclose = () => setTimeout(connect, 1000);

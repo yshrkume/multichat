@@ -1,7 +1,102 @@
 # 計測の道具
 
 Ferdium、Chrome、試作 A〜D を、アプリの内部に手を入れずに同じやり方で測る。
-共通の条件は [docs/prototypes.md](../docs/prototypes.md) にある。
+条件は [docs/prototypes.md](../docs/prototypes.md) にある。
+
+```sh
+bench/bench run bench/targets/minwk.json                              # 1つのアプリを1回
+bench/bench compare bench/targets/minwk.json bench/targets/electron.json --rounds 5
+bench/bench report evidence/raw/bench/<日時>                           # 表を出し直す
+bench/bench memory <PID>                                              # 動いているアプリの footprint だけを読む
+bench/bench leakcheck bench/targets/minwk.json                        # 数え漏れを探す
+```
+
+`run`、`compare`、`leakcheck` は自分で `machine-lock measure` を取る。
+`compare` は対象の順番を回ごとにずらし、10 分に収まる数だけまとめて動かす。
+記録は `evidence/raw/bench/<日時>/records.jsonl` に、1つの値か1つの失敗を1行で残る。
+
+| 指定 | 既定 | 中身 |
+|---|---|---|
+| `--switches` | 100 | 切替の回数。順番はどのアプリでも同じ |
+| `--settle` | 30 | 切替のあと、待機時の計測を始めるまでの秒数 |
+| `--idle` | 60 | 待機時 CPU を測る秒数 |
+| `--notifications` | 20 | 1秒おきに送るメッセージの数 |
+| `--query` | `weight=heavy` | テストサービスの URL に付ける値 |
+| `--port` | 47100 | テストサービスの番号 |
+
+## 1回の計測の流れ
+
+1. テストサービスを起動し、画面の取り込みを始めてからアプリを `open -n` で起動する。
+2. 5サービスがつながるのを待ち、2巡して読み込みと描画を済ませる。
+3. 切替を測る。
+4. 取り込みを止めて `--settle` 秒待ち、待機時 CPU、合計 footprint の順に測る。
+5. 通知を測り、未読を戻し、アプリを終了する。終了するのは、起動時に PID と開始時刻を確かめたプロセスとその子だけ。
+
+| 項目 | 始まり | 終わり |
+|---|---|---|
+| 起動 | `open` を呼ぶ直前 | 最初のサービスの帯が出たフレームの表示時刻 |
+| 切替 | キー入力を送る直前 | 選んだサービスの帯が出たフレームの表示時刻 |
+| 通知遅延 | テストサービスの送信時刻 | macOS の `usernoted` が通知を受け付けた時刻 |
+| 待機時 CPU | | 属する全プロセスの CPU 時間の増加を秒数で割った値。1コアが 100% |
+| 合計 footprint | | 属する全プロセスの physical footprint の和 |
+
+## 失敗の扱い
+
+測れなかった項目は、値の代わりに理由を記録し、表では「失敗 1/5」のように数える。
+パーセンタイルでは、失敗をどの成功よりも遅いものとして扱う。そのため失敗が 5% を超えると p95 は「値なし」になる。
+
+次のときは失敗にする。
+
+- 別のサービスの帯が出た。帯が出ない。出たあとに消えた。
+- アプリの窓が一番手前に来ない。アプリが終了した。
+- 属するプロセスのうち1つでも footprint か CPU 時間が読めない。
+- 通知が受け付けられない、または配送されない。
+- 画面がロックか消灯の状態になった。
+- 持ち主がキーボードかマウスに触れた。この場合は残りをやめて、すぐにアプリを終了する。
+
+## 対象を足す
+
+`targets/` に JSON を1つ置く。
+
+| 項目 | 必須 | 中身 |
+|---|---|---|
+| `name` | はい | 表に出す名前 |
+| `app` | はい | アプリのパス |
+| `dataDir` | はい | データフォルダ。`~/multichat-lab` の下だけ |
+| `args`、`env` | | 起動引数と環境変数。`{dataDir}`、`{config}`、`{urls}` を置き換える。どちらかが `{dataDir}` か `{config}` を含まないと起動しない |
+| `config` | | 試作の `config.json` に足す中身。書いてあれば、共通の形式で `{dataDir}/bench-config.json` を作る |
+| `services` | | 既定は `s1` から `s5`。ほかの名前にすると、テストサービスを使わない |
+| `keys` | | 切替キー。既定は `cmd+1` から。`ctrl+tab` なども書ける |
+| `keyDelivery` | | `pid`（既定）はアプリのプロセスへ直接送る。`system` は実際のキー入力と同じ経路で送る。グローバルショートカットで切り替える対象に使う |
+| `window` | | 窓の位置と大きさ `[x, y, 幅, 高さ]`。書かなければ動かさない |
+| `roots` | | 起動したプロセスの子にならない本体の見つけ方。`argument`（コマンドラインに含まれる文字列）と `path`（パスの正規表現）の組の一覧 |
+| `detect` | | `band`（既定）は帯の色、`body` は本文の画素で判定する |
+| `body` | | 本文の領域。窓の上、左、右、下から削る幅 |
+| `bodySeconds` | | `body` で、切替が終わったとみなすまでの秒数。既定は 1.5 |
+| `waitLoaded` | | 既定の `true` では、全サービスが1回ずつ開くまで計測を始めない。ページを1つしか開かない `suspended` では `false` にする |
+| `startupSeconds` | | 起動を待つ秒数。既定は 60。`body` では、必ずこの秒数だけ待ってから最後の画面と比べる |
+
+窓は、属するプロセスが持つ一番大きい窓を使う。`events.jsonl` は `{dataDir}` の下から読み、あれば切替キーが届いた時刻と、アプリが通知を渡した時刻を記録に足す。値の計算には使わない。
+
+Ferdium と、別プロファイルの Chrome は次のように書ける。**どちらも、この道具ではまだ動かしていない。**
+
+```json
+{
+  "name": "ferdium-7.2.3",
+  "app": "~/multichat-lab/ferdium-7.2.3/official/Ferdium.app",
+  "dataDir": "~/multichat-lab/ferdium-7.2.3/data",
+  "env": { "FERDIUM_APPDATA_DIR": "{dataDir}" }
+}
+```
+
+```json
+{
+  "name": "chrome",
+  "app": "/Applications/Google Chrome.app",
+  "dataDir": "~/multichat-lab/chrome/data",
+  "args": ["--user-data-dir={dataDir}", "--no-first-run", "--use-mock-keychain", "{urls}"]
+}
+```
 
 ## テストサービス
 

@@ -1,0 +1,418 @@
+"""One run of one app: launch, switch, idle, memory, notifications, quit. Every step yields a number or a reason."""
+import contextlib
+import json
+import os
+import random
+import re
+import subprocess
+import time
+from datetime import datetime
+
+from . import screen
+from .errors import Failed
+from .membership import descendants, identity
+from .probe import Probe, uptime_ns
+from .services import COLORS
+from .stats import percentile
+from .target import App
+
+PALETTE = [list(color) for color in COLORS.values()]
+SWITCH_TIMEOUT = 3.0
+SETTLE_AFTER_SWITCH = 0.6
+MIB = 1 << 20
+LOG_VERBS = {"Added request": "accepted", "Delivering": "delivered"}
+
+
+class Recorder:
+    def __init__(self, path, **common):
+        self.file = open(path, "a", buffering=1)
+        self.common = common
+
+    def quietly(self, metric, **fields):
+        row = {"t": round(time.time() * 1000), **self.common, "metric": metric, **fields}
+        self.file.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    def write(self, metric, **fields):
+        self.quietly(metric, **fields)
+        shown = {k: v for k, v in fields.items() if k in ("value", "error", "p50", "p95", "failures")}
+        print(f"{self.common.get('target', '')} {metric} {json.dumps(shown, ensure_ascii=False)}", flush=True)
+
+
+class UserActive(Failed):
+    """Someone touched the keyboard or mouse. The run stops so that the app gets out of their way."""
+
+
+class Run:
+    def __init__(self, probe, target, recorder, mock):
+        self.probe = probe
+        self.target = target
+        self.recorder = recorder
+        self.mock = mock
+        self.app = App(probe, target)
+        self.display = probe.call("display")
+        self.region = None
+        # Keys sent the "system" way reset the idle timer too, so remember when that was.
+        self.last_input = time.monotonic() - probe.call("session")["user_idle_s"]
+
+    def check_session(self):
+        state = self.probe.call("session")
+        for name, bad in (("gui", False), ("accessibility", False), ("screen_recording", False), ("post_events", False),
+                          ("locked", True), ("display_asleep", True)):
+            if state[name] is bad:
+                raise Failed(f"session is not usable: {name}={state[name]}")
+        if time.monotonic() - state["user_idle_s"] > self.last_input + 0.1:
+            raise UserActive("someone used the keyboard or mouse")
+
+    def watch(self, region, keep):
+        self.region = region
+        self.probe.call("watch", region=region, colors=PALETTE, minimum_band=400, keep=keep)
+
+    def events(self, name):
+        """What the app logged since this launch. The log may hold earlier runs."""
+        return [e for e in self.target.events() if e["event"] == name and e["t"] >= self.app.launched_wall * 1000]
+
+    # Launch
+
+    def color(self, index):
+        return list(COLORS).index(self.target.services[index])
+
+    def launch(self):
+        """From `open` to the first frame that shows the first service."""
+        self.watch([0, 0, self.display["width"], self.display["height"]], 60 * self.target.startup_seconds)
+        time.sleep(0.3)
+        frames = self.probe.call("frames", since=0)["frames"]
+        if frames and frames[-1]["band"]:
+            raise Failed("a service was on screen before the launch")
+        self.app.launch()
+        if self.target.detect == "body":
+            time.sleep(self.target.startup_seconds)
+            self.check_session()
+            report = self.probe.call("frames", since=self.app.launched, body=self.body_rect(self.window_rect()))
+            return screen.switch_by_body(report, self.app.launched)
+        deadline = time.monotonic() + self.target.startup_seconds
+        while time.monotonic() < deadline:
+            frame = screen.shown_at(self.probe.call("frames", since=self.app.launched), self.color(0))
+            if frame:
+                return screen.milliseconds(self.app.launched, frame["displayed"])
+            self.check_session()
+            time.sleep(0.05)
+        raise Failed("the first service never appeared")
+
+    def wait_loaded(self):
+        """Until every mock service is open exactly once."""
+        if not self.mock or not self.target.wait_loaded:
+            return
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            state = self.mock.state()
+            counts = {name: len(state[name]["clients"]) for name in self.target.services}
+            if any(count > 1 for count in counts.values()):
+                raise Failed(f"a service was opened twice: {counts}")
+            if all(counts.values()):
+                return
+            time.sleep(0.2)
+        raise Failed(f"not every service loaded: {counts}")
+
+    # Windows and keys
+
+    def window_rect(self):
+        pids = {p["pid"] for p in self.app.members()}
+        windows = [w["rect"] for w in self.probe.call("windows") if w["pid"] in pids]
+        if not windows:
+            raise Failed("the app has no window on screen")
+        return max(windows, key=lambda rect: rect[2] * rect[3])
+
+    def body_rect(self, window):
+        top, left, right, bottom = self.target.body
+        x, y, width, height = window
+        return [x + left, y + top, width - left - right, height - top - bottom]
+
+    def bring_to_front(self):
+        for _ in range(20):
+            windows = self.probe.call("windows")
+            if windows and windows[0]["pid"] in {p["pid"] for p in self.app.members()}:
+                return
+            self.probe.call("activate", pid=self.app.main["pid"])
+            time.sleep(0.1)
+        raise Failed("the app does not come to the front")
+
+    def watch_window(self):
+        self.probe.call("unwatch")
+        self.bring_to_front()
+        if self.target.window:
+            self.probe.call("place", pid=self.app.main["pid"], rect=self.target.window)
+            time.sleep(0.5)
+        x, y, width, height = found = self.window_rect()
+        if self.target.window and any(abs(a - b) > 2 for a, b in zip(found, self.target.window)):
+            raise Failed(f"the window is {found}, not {self.target.window}")
+        width, height = min(width, self.display["width"] - x), min(height, self.display["height"] - y)
+        self.watch([x, y, width, height], 600)
+        time.sleep(0.3)
+
+    def press(self, index):
+        receiver = {"pid": self.app.main["pid"]} if self.target.key_delivery == "pid" else {}
+        posted = self.probe.call("key", key=self.target.keys[index], **receiver)
+        self.last_input = time.monotonic()
+        return posted
+
+    # Switching
+
+    def switch(self, index, timeout=SWITCH_TIMEOUT):
+        """Press one shortcut and time the service it shows. Returns every way of reading the same frames."""
+        self.check_session()
+        self.bring_to_front()
+        time.sleep(random.uniform(0, 1 / 60))
+        since = self.press(index)
+        if self.target.detect == "body":
+            time.sleep(self.target.body_seconds)
+            report = self.probe.call("frames", since=since, body=self.body_rect(self.region))
+            return {"value": screen.switch_by_body(report, since), "changed": report["changed"]}
+        color = self.color(index)
+        deadline = time.monotonic() + timeout
+        report = {"frames": []}
+        while time.monotonic() < deadline and not screen.shown_at(report, color):
+            time.sleep(0.01)
+            report = self.probe.call("frames", since=since)
+        if not screen.shown_at(report, color):
+            screen.switch_by_band(report, since, color)
+        time.sleep(SETTLE_AFTER_SWITCH)
+        x, y, width, height = screen.shown_at(report, color)["band"]["rect"]
+        below = [x, y + height, width, self.region[1] + self.region[3] - y - height]
+        report = self.probe.call("frames", since=since, body=below)
+        result = {"value": screen.switch_by_band(report, since, color), "blank_ms": screen.blank_ms(report, color),
+                  "band": [x, y, width, height], "posted_wall": time.time() * 1000 - (uptime_ns() - since) / 1e6}
+        frame = screen.shown_at(report, color)
+        result["arrived_ms"] = screen.milliseconds(since, frame["arrived"])
+        result["off_refresh_ms"] = screen.off_refresh_ms(frame, report["refresh"])
+        # When the app logs the shortcut, this splits the latency into input and everything after it.
+        pressed = [e["t"] for e in self.events("switch") if e["t"] >= result["posted_wall"] - 1]
+        result["input_ms"] = pressed[0] - result["posted_wall"] if pressed else None
+        try:
+            result["body_ms"] = screen.switch_by_body(report, since)
+        except Failed as error:
+            result["body_error"] = str(error)
+        return result
+
+    def switches(self, count):
+        self.watch_window()
+        order = [*range(1, len(self.target.services)), 0]
+        for index in order * 2:
+            self.switch(index, timeout=30)
+        sequence = random.Random(1)
+        current, good, failures = 0, [], 0
+        for number in range(count):
+            following = sequence.choice([i for i in range(len(self.target.services)) if i != current])
+            fields = {"number": number, "from": self.target.services[current], "to": self.target.services[following]}
+            current = following
+            try:
+                sample = self.switch(following)
+                good.append(sample["value"])
+                self.recorder.quietly("switch_sample", **fields, **sample)
+            except UserActive:
+                raise
+            except Failed as error:
+                failures += 1
+                self.recorder.write("switch_sample", **fields, error=str(error))
+        self.recorder.write("switch_ms", p50=percentile(good, 50, failures), p95=percentile(good, 95, failures),
+                            n=count, failures=failures)
+        self.press(0)
+        self.probe.call("unwatch")
+
+    # CPU and memory
+
+    def pause(self, seconds):
+        for _ in range(int(seconds)):
+            self.check_session()
+            time.sleep(1)
+
+    def idle_cpu(self, seconds):
+        """CPU time of every member over the wait, as a percentage of one core."""
+        first, last = {}, {}
+        others = machine_cpu_times()
+        start = uptime_ns()
+        gone = set()
+        while True:
+            self.check_session()
+            members = self.app.members()
+            unreadable = [p["path"] for p in members if p["cpu_ns"] is None]
+            if unreadable:
+                raise Failed(f"no CPU time for {unreadable}")
+            opening = not first
+            for process in members:
+                key = identity(process)
+                first.setdefault(key, process["cpu_ns"] if opening else 0)
+                last[key] = process["cpu_ns"]
+            gone = set(last) - {identity(p) for p in members}
+            elapsed = (uptime_ns() - start) / 1e9
+            if elapsed >= seconds:
+                break
+            time.sleep(min(1, seconds - elapsed + 0.01))
+        busy = sum(last[key] - first[key] for key in last) / 1e9
+        after = machine_cpu_times()
+        pids = {pid for pid, _ in last}
+        top = sorted(((100 * (after[key] - others.get(key, after[key])) / elapsed, key[1]) for key in after if key[0] not in pids), reverse=True)
+        self.recorder.write("idle_cpu_percent", value=round(100 * busy / elapsed, 2), seconds=round(elapsed, 1), exited=len(gone),
+                            others=[{"name": name, "percent": round(percent, 1)} for percent, name in top[:5]])
+
+    def memory(self):
+        """Sum of physical footprints, checked against /usr/bin/footprint."""
+        for attempt in range(3):
+            try:
+                row = self.read_memory()
+                break
+            except Failed:
+                # A short-lived helper can exit between the two readings.
+                if attempt == 2:
+                    raise
+                time.sleep(1)
+        if self.mock:
+            row["pages"] = sum(len(s["clients"]) for s in self.mock.state().values())
+        self.recorder.write("memory_mib", **row)
+
+    def read_memory(self):
+        processes = self.app.processes()
+        members = self.app.members(processes)
+        unreadable = [p["path"] for p in members if p["footprint"] is None]
+        if unreadable:
+            raise Failed(f"no footprint for {unreadable}")
+        by_parent = {p["pid"] for p in descendants(processes, self.app.roots(processes))}
+        return {
+            "value": round(sum(p["footprint"] for p in members) / MIB, 1),
+            "processes": [{"pid": p["pid"], "name": os.path.basename(p["path"]), "mib": round(p["footprint"] / MIB, 1),
+                           "found_by": "parent" if p["pid"] in by_parent else "responsible"} for p in members],
+            "footprint_tool": footprint_tool([p["pid"] for p in members]),
+        }
+
+    # Notifications
+
+    def notifications(self, count):
+        """One message at a time, so each notification has one possible cause."""
+        if not self.mock:
+            raise Failed("notifications need the mock services")
+        begin = datetime.now()
+        sent = []
+        for number in range(count):
+            self.check_session()
+            name = self.target.services[number % len(self.target.services)]
+            message = self.mock.request(f"/api/send?service={name}")["sent"][0]
+            sent.append(message)
+            time.sleep(1)
+        time.sleep(2)
+        log = system_notifications(self.target.bundle_id, self.mock.port, begin)
+        events = self.events("notification")
+        latencies, missing, repeated = [], 0, 0
+        for number, message in enumerate(sent):
+            until = sent[number + 1]["t"] if number + 1 < count else float("inf")
+            accepted, delivered = ([t for t in log[kind] if message["t"] <= t < until] for kind in ("accepted", "delivered"))
+            by_app = [e["t"] for e in events if e["service"] == message["service"] and e["tag"] == str(message["id"])]
+            sample = {"service": message["service"], "id": message["id"], "value": elapsed_ms(message, accepted),
+                      "delivered_ms": elapsed_ms(message, delivered), "app_ms": elapsed_ms(message, by_app), "pages": len(message["clients"])}
+            repeated += len(delivered) > 1
+            if accepted and delivered:
+                latencies.append(sample["value"])
+                self.recorder.quietly("notification_sample", **sample)
+            else:
+                missing += 1
+                self.recorder.write("notification_sample", **sample, error="macOS delivered no notification")
+        self.recorder.write("notification_ms", p50=percentile(latencies, 50, missing), p95=percentile(latencies, 95, missing),
+                            n=count, failures=missing, repeated=repeated)
+        self.mock.request("/api/reset?service=all")
+
+
+def elapsed_ms(message, times):
+    return round(times[0] - message["t"], 1) if times else None
+
+
+def machine_cpu_times():
+    """CPU seconds of every process, including root's, which rusage hides. ps is setuid root."""
+    times = {}
+    for line in subprocess.check_output(["ps", "-Axo", "pid=,time=,comm="], text=True, errors="replace").splitlines():
+        pid, clock, path = line.split(None, 2)
+        minutes, seconds = clock.rsplit(":", 1)
+        hours, _, minutes = minutes.rpartition(":")
+        times[int(pid), os.path.basename(path)] = int(hours or 0) * 3600 + int(minutes) * 60 + float(seconds)
+    return times
+
+
+def footprint_tool(pids):
+    """What /usr/bin/footprint says: each process alone, and all together with shared memory counted once."""
+    command = ["/usr/bin/footprint", "--noCategories", "-f", "bytes", *(part for pid in pids for part in ("-p", str(pid)))]
+    text = subprocess.run(command, capture_output=True, text=True).stdout
+    single = [int(n) for n in re.findall(r"^\s+phys_footprint: (\d+) B", text, re.MULTILINE)]
+    if len(single) != len(pids):
+        raise Failed(f"footprint answered for {len(single)} of {len(pids)} processes")
+    together = sum(single) if len(pids) == 1 else int(re.search(r"^Summary Footprint: (\d+) B", text, re.MULTILINE)[1])
+    return {"sum_mib": round(sum(single) / MIB, 1), "together_mib": round(together / MIB, 1)}
+
+
+def system_notifications(bundle_id, port, begin):
+    """Unix milliseconds at which macOS accepted and delivered this app's notifications, from usernoted's log.
+
+    Chromium puts the page's origin in the request, which tells a test copy of Chrome from the owner's.
+    """
+    records = " OR ".join(f'eventMessage BEGINSWITH "{verb} <NotificationRecord app:\\"{bundle_id}\\""' for verb in LOG_VERBS)
+    predicate = (f'process == "usernoted" AND ({records}) AND '
+                 f'(NOT eventMessage CONTAINS "#http" OR eventMessage CONTAINS ".localhost:{port}")')
+    text = subprocess.run(["/usr/bin/log", "show", "--info", "--start", begin.strftime("%Y-%m-%d %H:%M:%S"), "--style", "ndjson",
+                           "--predicate", predicate], capture_output=True, text=True, check=True).stdout
+    found = {kind: [] for kind in LOG_VERBS.values()}
+    for row in (json.loads(line) for line in text.splitlines() if '"eventMessage"' in line):
+        kind = next(kind for verb, kind in LOG_VERBS.items() if row["eventMessage"].startswith(verb))
+        found[kind].append(datetime.strptime(row["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp() * 1000)
+    return {kind: sorted(times) for kind, times in found.items()}
+
+
+def measure(probe, target, recorder, mock, options):
+    """The whole sequence. A step that fails leaves a reason, and the app is stopped whatever happens."""
+    run = Run(probe, target, recorder, mock)
+    steps = {
+        "switch_ms": lambda: run.switches(options.switches),
+        "idle_cpu_percent": lambda: (run.pause(options.settle), run.idle_cpu(options.idle)),
+        "memory_mib": run.memory,
+        "notification_ms": lambda: run.notifications(options.notifications),
+    }
+    pending = wanted(options)
+    try:
+        run.check_session()
+        if mock and target.message_delay_ms:
+            mock.request(f"/api/delay?service=all&ws_ms={target.message_delay_ms}")
+        value = round(run.launch(), 1)
+        started = [e["t"] - run.app.launched_wall * 1000 for e in run.events("launched")]
+        recorder.write("startup_ms", value=value, until_app_code_ms=round(started[0], 1) if started else None)
+        pending.pop(0)
+        run.wait_loaded()
+        if mock:
+            recorder.write("pages", loaded=[{k: row.get(k) for k in ("service", "agent", "width", "height", "nodes", "heap_mb")}
+                                            for row in mock.rows("loaded")])
+        while pending:
+            try:
+                steps[pending[0]]()
+            except UserActive:
+                raise
+            except Failed as error:
+                recorder.write(pending[0], error=str(error))
+            pending.pop(0)
+    except Failed as error:
+        for name in pending:
+            recorder.write(name, error=str(error))
+    finally:
+        with contextlib.suppress(Failed):
+            probe.call("unwatch")
+        # A new probe, because a dead one is among the reasons to be here.
+        with Probe() as run.app.probe:
+            recorder.write("quit", killed=run.app.quit(), load=os.getloadavg())
+
+
+def wanted(options):
+    """The metrics of one run, in order. Each gets exactly one value or one error."""
+    asked = {"switch_ms": options.switches, "idle_cpu_percent": options.idle, "memory_mib": 1, "notification_ms": options.notifications}
+    return ["startup_ms", *(name for name, amount in asked.items() if amount)]
+
+
+def describe(target, recorder):
+    recorder.write("run", app_version=target.version, bundle_id=target.bundle_id, load=os.getloadavg(), macos=macos_version(),
+                   services=target.services, urls=target.urls, config=target.config)
+
+
+def macos_version():
+    return subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()

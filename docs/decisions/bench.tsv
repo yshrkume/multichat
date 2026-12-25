@@ -1,3 +1,7 @@
 ts	phase	decision	why	evidence	result
 2026-12-25T02:04:55Z	start	計測の道具のスレッドを開始。テストサービスを先に push し、次に計測の道具を足す	他のスレッドがテストサービスを待っているため	session e90c191b	open
 2026-12-25T02:06:33Z	testservice	テストサービスは Python 標準ライブラリだけで書いた	CI の _ghrunner でも依存なしで動く。WebSocket の処理は小さく、リポジトリの道具も Python で揃っている	bench/serve、bench/tests/test_serve.py	テスト8件が合格。macOS 27.0.1 の WKWebView で描画、受信、題名の更新を確認
+2026-12-25T02:56:35Z	membership	親子関係と responsible pid の和集合を、増えなくなるまで取る	WebKit の子は launchd の子になり、Chromium の子は親子関係で見つかる。片方だけでは足りない	bench/benchlib/membership.py、bench/tests/test_logic.py	WebKit の子は responsible pid だけで、Electron の子は親子関係で見つかった
+2026-12-25T02:56:35Z	notification	通知の時刻は、どの対象でも usernoted のログの受付時刻に揃えた	試作の events.jsonl は Ferdium と Chrome にない。配送（Delivering）の時刻は、受付から約 100ms 遅れて macOS が決めている	bench/benchlib/measure.py の system_notifications	自作アプリの events.jsonl と 1〜3ms 差で一致。events.jsonl の時刻は参考として残す
+2026-12-25T02:56:35Z	switch	帯の色が出たフレームの displayTime を終わりの時刻にした。帯がないときは、最後の画面と 9 割一致した最初のフレームにした	最初に変わったフレームだと、空白の画面を表示完了と数えてしまう	bench/benchlib/screen.py、bench/tests/test_logic.py	20 回ずつの切替で、帯と本文の判定が全部一致
+2026-12-25T02:56:36Z	failure	失敗は理由を記録し、パーセンタイルではどの成功よりも遅いものとして扱う	失敗を捨てて計算すると、壊れたアプリほど速く見える	bench/benchlib/stats.py、bench/tests/test_logic.py	失敗が 5% を超えると p95 は値なしになる
