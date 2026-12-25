@@ -20,3 +20,6 @@ ts	phase	decision	why	evidence	result
 2026-12-25T06:15:53Z	review	待機時 CPU が 41.7 倍になるという指摘は退けた	Apple Silicon の ri_user_time は mach の tick で、変換しないと 1/41.7 になる	1コアを使うプロセスで道具 3.003 秒、ps 3.01 秒。bench/tests/test_probe.py に検査を追加	変更なし
 2026-12-25T06:15:53Z	cleanup	起動の確認に失敗したとき、コマンドラインにデータフォルダを持つ写しだけを終了させる	同じ実行ファイルを持ち主が同時に起動した場合に、持ち主のアプリを止めないため	bench/benchlib/target.py の quit、bench/tests/test_logic.py	環境変数だけでデータフォルダを渡す対象は残る。README に書いた
 2026-12-25T06:15:53Z	testservice	テストサービスの起動は、応答ではなく自分のログの行で確かめる	同じ番号をほかのサーバーが使っていると、相手につながったまま測ってしまう	bench/benchlib/mock.py、bench/tests/test_serve.py	検査に合格
+2026-12-25T06:44:51Z	selftest	faults と disturbed を1回の measure で取り直した	1回目は通知の時計の誤りと、Electron の元の回が負荷で外れたことで、4種類の確認が残っていた	evidence/raw/bench/final2、evidence/bench/summary.md	20 項目すべて合格。8分 20 秒
+2026-12-25T06:44:51Z	session	持ち主の入力の基準を、アプリごとではなく1回の実行で1つにし、leakcheck でも使う	前のアプリの終了中に入力があっても、次のアプリを起動していた	PR #7 の2回目の自動レビュー、bench/benchlib/session.py	マウスの入力を1つ送ると止まり、次のアプリは起動しなかった（final2 の minwk-touched）
+2026-12-25T06:44:51Z	view	窓の位置を決めない対象では、起動の前に画面の中央だけを見る	画面全体を見ると、隅にある入力メソッドの小さな窓でも失敗する。1280×800 の窓は、どこに開いても中央を通る	bench/benchlib/windows.py の always_covered	Ferdium と Chrome の設定は窓の位置を書いていない。起動後の検査は実際の窓の位置で行う
