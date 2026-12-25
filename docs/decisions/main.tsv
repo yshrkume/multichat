@@ -6,3 +6,6 @@ ts	phase	decision	why	evidence	result
 2026-12-25T02:19:08Z	ci	持ち主の依頼で、管理者パスワードと API キーの入力カードをこのスレッドで出し直し、runner の設置と secret の登録を済ませた	元のスレッドのカードが入力待ちのままだった	scripts/runner-setup の終了コード 0、gh secret list	runner online、PR #1 の ci が合格
 2026-12-25T02:19:08Z	gate	machine-lock の無操作の判定を HID から combined session に変えた	HID の値は画面共有の操作を数えず、持ち主の操作中に計測が始まりえた	試作 B の指摘。合成入力の実験で、combined は postToPid だけ数えないと確認	修正
 2026-12-25T02:19:08Z	gate	machine-lock のテストを、ビルドが本当に重なったことまで見るように直した	自動レビューの指摘どおり、直列でも通っていた	PR #1 のレビュー、scripts/test-machine-lock	ロックを排他に変えるとテストが落ちる
+2026-12-25T04:45:54Z	engine	エンジン更新の調査（PR #2）を確かめてマージした	Chrome の配信率、Electron 45.8.2 の中身、Ferdium の版、macOS 27.3.1 の未適用を別に取り、一致した	PR #2、docs/research/engine-updates.md	「公式の最新安定版」の読み方は持ち主の判断待ち
+2026-12-25T04:45:54Z	machine	持ち主の許可を2回得て、別プロジェクトの mysqld（PID 59833）を SIGTERM、続けて SIGKILL で止めた	削除済みのログに毎分約 1.5GB を書き、空きが約 75 分で尽きる見込みだった。SIGTERM では終わらなかった	プロセス別の書き込み量、lsof の NLINK 0 のログ 約 119GB	空きが 112GB から 250GB に戻った。データフォルダには触れていない
+2026-12-25T04:45:54Z	machine	12:20 より前の数値は比較に使わない	上の mysqld が 1 コアを使い切っていた	ps の CPU 98.5%	正式な計測は全方式がそろってから行う
