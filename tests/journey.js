@@ -1,7 +1,7 @@
 'use strict'
 
 // Only packaged in a temporary verification build. Never load an account or contact a service.
-const { app, BrowserWindow, webContents, shell } = require('electron')
+const { app, BrowserWindow, webContents, shell, powerMonitor } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -22,6 +22,8 @@ app.on('session-created', session => {
   })
 })
 
+process.on('uncaughtException', error => { console.error(error); app.exit(1) })
+setTimeout(() => { console.error('Journey timed out'); app.exit(1) }, 100000)
 require('./main')
 
 async function until(name, test, timeout = 12000) {
@@ -61,13 +63,28 @@ async function run() {
   await gmail.executeJavaScript('document.querySelector("a").click()', true)
   await until('external browser handoff', () => external.includes('https://example.org/away'))
   assert.ok(gmail.getURL().startsWith('https://mail.google.com/'))
+  await gmail.executeJavaScript('window.draft = "未送信"')
+  powerMonitor.emit('resume')
+  await delay(250)
+  assert.equal(await gmail.executeJavaScript('window.draft'), '未送信')
+  await gmail.loadURL('https://mail.google.com/logout')
+  await until('clear badge', () => js('document.querySelector("[data-id=gmail] .badge").hidden'))
+  await gmail.loadURL('https://mail.google.com/')
+  await until('badge restored', () => js('!document.querySelector("[data-id=gmail] .badge").hidden'))
+  gmail.sendInputEvent({ type: 'keyDown', keyCode: '3', modifiers: ['meta'] })
+  gmail.sendInputEvent({ type: 'keyUp', keyCode: '3', modifiers: ['meta'] })
+  await until('shortcut', async () => await selected() === 'chatwork')
+  await click('[data-id=gmail] .service')
+  await until('return to Gmail', async () => await selected() === 'gmail')
+  console.log('PASS draft retained on resume signal, logout badge cleared, shortcut')
   const others = services().filter(w => w !== gmail).map(w => [w, w.getOSProcessId()])
   const start = Date.now()
   const gmailSession = gmail.session
+  const oldPid = gmail.getOSProcessId()
   gmail.forcefullyCrashRenderer()
   await until('renderer recovery', async () => {
     const page = services().find(w => w.session === gmailSession)
-    return page && !page.isCrashed() && !page.isLoading() &&
+    return page && page.getOSProcessId() !== oldPid && !page.isCrashed() && !page.isLoading() &&
       await page.executeJavaScript('document.querySelector("h1")?.innerText === "mail.google.com"')
   }, 60000)
   for (const [w, pid] of others) assert.equal(w.getOSProcessId(), pid)

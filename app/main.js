@@ -1,12 +1,15 @@
 'use strict'
 
-const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, powerMonitor, screen, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, powerMonitor, protocol, screen, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { services, startURL, navigation, allowed } = require('./services')
 const { load, save, add, move, label } = require('./state')
 const notifications = require('./notifications')
 
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'multichat', privileges: { standard: true, secure: true } }
+])
 const sidebar = 216
 const dir = app.getPath('userData')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -190,17 +193,20 @@ function openService(item) {
     publish()
   })
   wc.ipc.on('online', event => {
-    if (event.senderFrame === wc.mainFrame) reload(service)
+    if (event.senderFrame === wc.mainFrame && service.retry) reload(service)
   })
   wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
     if (isMainFrame && code !== -3) retry(service)
   })
   wc.on('render-process-gone', () => retry(service))
+  wc.on('did-navigate', () => {
+    service.unread = null
+    publish()
+  })
   wc.on('did-finish-load', () => {
     if (service.retry) return
     service.failures = 0
     service.status = ''
-    if (wc.mainFrame.origin !== origin) service.unread = null
     if (id !== state.active) trimLater(service)
     publish()
   })
@@ -275,11 +281,24 @@ function start() {
   app.on('activate', showWindow)
   app.on('second-instance', showWindow)
   powerMonitor.on('resume', () => {
-    for (const service of views.values()) reload(service)
+    for (const service of views.values()) {
+      if (service.retry || service.view.webContents.isCrashed()) reload(service)
+    }
   })
   ipcMain.on('action', action)
   menu()
-  win.loadFile('sidebar.html')
+  const assets = new Map([
+    ['sidebar.html', 'text/html'], ['sidebar.css', 'text/css'], ['sidebar.js', 'text/javascript']
+  ])
+  protocol.handle('multichat', request => {
+    const url = new URL(request.url)
+    const file = url.pathname.slice(1)
+    if (url.host !== 'ui' || !assets.has(file)) return new Response(null, { status: 404 })
+    return new Response(fs.readFileSync(path.join(__dirname, file)), {
+      headers: { 'Content-Type': assets.get(file) + '; charset=utf-8' }
+    })
+  })
+  win.loadURL('multichat://ui/sidebar.html')
   state.items.forEach(openService)
   layout()
   select(state.active)
