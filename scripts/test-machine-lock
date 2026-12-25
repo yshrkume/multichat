@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Check that builds share the machine and a measurement gets it alone."""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, "machine-lock")
+
+with tempfile.TemporaryDirectory() as work:
+    log = os.path.join(work, "log")
+    env = {k: v for k, v in os.environ.items() if k != "MULTICHAT_LOCK"}
+    env["MULTICHAT_LOCK_DIR"] = os.path.join(work, "locks")
+
+    def start(mode, name, seconds):
+        note = f'echo "$0 start" >>{log}; sleep {seconds}; echo "$0 end" >>{log}'
+        flags = ["--idle", "0"] if mode == "measure" else []
+        return subprocess.Popen([TOOL, mode, *flags, "--", "sh", "-c", note, name], env=env, stderr=subprocess.DEVNULL)
+
+    def wait_for(line):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if os.path.exists(log) and line in open(log).read().splitlines():
+                return
+            time.sleep(0.02)
+        sys.exit(f"never saw: {line}")
+
+    def wait_status(text, seconds=20):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if subprocess.check_output([TOOL, "status"], env=env, text=True).strip() == text:
+                return
+            time.sleep(0.02)
+        sys.exit(f"status never became: {text}")
+
+    running = [start("build", "b1", 2), start("build", "b2", 2)]
+    wait_for("b1 start")
+    wait_for("b2 start")
+    running.append(start("measure", "m", 1))
+    wait_status("measure: running or waiting")
+    running.append(start("build", "b3", 0))
+    if any(p.wait(timeout=30) for p in running):
+        sys.exit("a command under the lock failed")
+
+    order = open(log).read().splitlines()
+    overlapped = set(order[:2]) == {"b1 start", "b2 start"} and set(order[2:4]) == {"b1 end", "b2 end"}
+    if not overlapped or order[4:] != ["m start", "m end", "b3 start", "b3 end"]:
+        sys.exit(f"wrong order: {order}")
+
+    code = subprocess.run([TOOL, "build", "--", "sh", "-c", "exit 7"], env=env).returncode
+    if code != 7:
+        sys.exit(f"exit code {code}, not the command's 7")
+
+    # The orphaned sleep outlives the check below, then ends on its own.
+    killed = start("measure", "k", 6)
+    wait_for("k start")
+    killed.kill()
+    killed.wait()
+    wait_status("free", 3)

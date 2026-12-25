@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Keep heavy work and measurements on this Mac from overlapping.
+
+  usage: scripts/machine-lock build   -- <command...>
+         scripts/machine-lock measure [--idle SECONDS] -- <command...>
+         scripts/machine-lock status
+
+build    shared: any number run together, never during a measurement.
+measure  exclusive: waits for running builds to finish, and new builds wait for it.
+         It also waits until nobody has touched the keyboard or mouse for --idle
+         seconds (default 120), because measurements drive windows on the screen.
+
+The locks are flock(2) on files both the owner and CI's _ghrunner can open. The kernel
+drops them when this process exits, so a crash never leaves a stale lock. A command
+run under a lock may call this script again for the same mode; it does not lock twice.
+"""
+import ctypes
+import fcntl
+import os
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+DIR = os.environ.get("MULTICHAT_LOCK_DIR", "/Users/Shared/multichat-lock")
+HELD = "MULTICHAT_LOCK"
+
+
+def open_shared(name):
+    """Open a lock file for reading, which is all flock needs from the second user."""
+    try:
+        os.mkdir(DIR)
+        os.chmod(DIR, 0o1777)
+    except FileExistsError:
+        pass
+    path = os.path.join(DIR, name)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        os.fchmod(fd, 0o644)
+    except FileExistsError:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        sys.exit(f"machine-lock: {path} is not a regular file")
+    return fd
+
+
+def lock(fd, how, waiting_for):
+    try:
+        fcntl.flock(fd, how | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"machine-lock: waiting for {waiting_for}", file=sys.stderr, flush=True)
+        fcntl.flock(fd, how)
+
+
+def idle_seconds():
+    graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    since = graphics.CGEventSourceSecondsSinceLastEventType
+    since.restype = ctypes.c_double
+    since.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+    # Combined session state (0) sees Screen Sharing input, which the HID state (1) misses.
+    # It ignores events posted with postToPid, so a benchmark does not reset it.
+    combined_session, any_input = 0, 0xFFFFFFFF
+    return since(combined_session, any_input)
+
+
+def wait_idle(seconds):
+    if idle_seconds() >= seconds:
+        return
+    print(f"machine-lock: waiting for {seconds:.0f} s without user input", file=sys.stderr, flush=True)
+    while (idle := idle_seconds()) < seconds:
+        time.sleep(max(0.5, min(5, seconds - idle)))
+
+
+def free(name):
+    fd = open_shared(name)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def status():
+    if not free("gate"):
+        print("measure: running or waiting")
+    elif not free("main"):
+        print("build: running")
+    else:
+        print("free")
+
+
+def run(mode, command):
+    child = subprocess.Popen(command, env={**os.environ, HELD: mode})
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda number, _: child.send_signal(number))
+    code = child.wait()
+    return code if code >= 0 else 128 - code
+
+
+def main(argv):
+    if argv == ["status"]:
+        return status()
+    mode, rest = (argv[0], argv[1:]) if argv else ("", [])
+    idle = 120.0
+    if mode == "measure" and rest[:1] == ["--idle"] and len(rest) > 1:
+        idle, rest = float(rest[1]), rest[2:]
+    if mode not in ("build", "measure") or rest[:1] != ["--"] or len(rest) < 2:
+        sys.exit(__doc__)
+    command = rest[1:]
+
+    held = os.environ.get(HELD)
+    if held == mode or held == "measure":
+        os.execvp(command[0], command)
+    if held:
+        sys.exit("machine-lock: a build cannot start a measurement")
+
+    # A measurement keeps the gate while it waits, so later builds queue behind it.
+    gate = open_shared("gate")
+    main_fd = open_shared("main")
+    if mode == "measure":
+        lock(gate, fcntl.LOCK_EX, "another measurement")
+        lock(main_fd, fcntl.LOCK_EX, "running builds")
+        wait_idle(idle)
+    else:
+        lock(gate, fcntl.LOCK_SH, "a measurement")
+        lock(main_fd, fcntl.LOCK_SH, "a measurement")
+        os.close(gate)
+    return run(mode, command)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
