@@ -78,25 +78,46 @@ bench/bench leakcheck bench/targets/minwk.json                        # 数え�
 
 窓は、属するプロセスが持つ一番大きい窓を使う。`events.jsonl` は `{dataDir}` の下から読み、あれば切替キーが届いた時刻と、アプリが通知を渡した時刻を記録に足す。値の計算には使わない。
 
-Ferdium と、別プロファイルの Chrome は次のように書ける。**どちらも、この道具ではまだ動かしていない。**
+Ferdium と Chrome は、そのまま起動すると持ち主の環境に書き込むことがある。設定と起動の条件は `targets/README.md` にまとめる（作成中）。それがない間は、公式の写しをこの道具で起動しない。
 
-```json
-{
-  "name": "ferdium-7.2.3",
-  "app": "~/multichat-lab/ferdium-7.2.3/official/Ferdium.app",
-  "dataDir": "~/multichat-lab/ferdium-7.2.3/data",
-  "env": { "FERDIUM_APPDATA_DIR": "{dataDir}" }
-}
+## 属するプロセスの決め方と、数え漏れの調べ方
+
+本体を起点に、親子関係と `responsibility_get_pid_responsible_for_pid` の和集合を、増えなくなるまで広げる（`benchlib/membership.py`）。
+WebKit の WebContent、Networking、GPU は launchd の子になるので、親子関係だけでは1つも見つからない。
+
+`leakcheck` は、時間の前後関係という別の手がかりで、この決め方を確かめる。
+
+1. アプリを起動せずに同じ秒数だけ待ち、その間に現れたプロセスを「もともと現れるもの」とする。
+2. アプリを起動し、全サービスを開き、通知を1通ずつ出す。その間に現れたプロセスを全部記録する。
+3. アプリを終了し、10 秒後に残っているプロセスを見る。
+
+起動のあとに現れて終了のあとに消えたのに、数えておらず、もともと現れるものでもないプロセスを `suspects` に出す。
+ほかの作業が動いている Mac では無関係なものも入るので、名前と、かっこの中の責任を持つアプリの名前で判断する。本物の数え漏れなら、毎回現れる。
+`--beside` に別の対象を渡すと、それを同時に動かしたまま調べ、互いの子を取り込まないことを見る。
+
+`run` の `footprint_tool` は、同じプロセスを `/usr/bin/footprint` で読んだ値。`sum_mib` は1つずつの和、`together_mib` は共有メモリを1回だけ数えた値。
+
+## 道具そのものを確かめる
+
+`bench/selftest` は、対象の小さなアプリに大きさの分かっている負荷や遅れを入れ、数値がその分だけ動くことを確かめる。
+WKWebView の `targets/minwk` と、公式の Electron を使う `targets/electron` で動く。
+
+```sh
+bench/targets/build minwk
+bench/targets/build electron    # 先に公式の zip と SHASUMS256.txt を ~/multichat-lab/bench/dl に置く
+bench/selftest
 ```
 
-```json
-{
-  "name": "chrome",
-  "app": "/Applications/Google Chrome.app",
-  "dataDir": "~/multichat-lab/chrome/data",
-  "args": ["--user-data-dir={dataDir}", "--no-first-run", "--use-mock-keychain", "{urls}"]
-}
-```
+画面を使わない部分の検査は `scripts/check` に入っている。
+
+## 限界
+
+- 画面は 60Hz なので、切替と起動の分解能は 16.7ms。キーを送る時刻は 1フレームの幅でばらつかせ、回数を重ねて平均する。
+- 終わりの時刻は ScreenCaptureKit の `displayTime` で、そのフレームが画面に出る予定の時刻。モニターが実際に光る時刻は測っていない。
+- WindowServer など、OS の共有プロセスの中でアプリのために増えた分は、合計 footprint にも CPU にも入らない。
+- 待機中に終了したプロセスの CPU 時間は、終了前の最後の1秒以内の分を落とす。
+- 本文の画素で判定する方法は、最後の画面と 9 割一致した最初のフレームを答えにする。動画や大きく動き続ける画面では正しくない。
+- 通知は macOS のログから読む。同じ bundle identifier のアプリがほかにも動いていて、通知の要求に URL を入れない場合は区別できない。
 
 ## テストサービス
 

@@ -23,6 +23,8 @@ FAULTS = {
 ONCE = {
     "nokeys": {"config": {"faults": {"ignoreKeys": True}}},
     "crash": {"config": {"faults": {"exitAfterMs": 9000}}},
+    # Without the band: the title bar and the band, 52 points, are cut off the window.
+    "body": {"detect": "body", "body": [52, 0, 0, 0], "startupSeconds": 8},
 }
 APPS = ("minwk", "electron")
 SINGLE = ("startup_ms", "memory_mib", "idle_cpu_percent")
@@ -92,6 +94,10 @@ def judge(records):
         rows = [r for r in records if r["target"] == f"{app}-crash" and r["metric"] in (*SINGLE[1:], "switch_ms", "notification_ms")]
         empty = [r for r in rows if "error" in r or r.get("p95", 0) is None]
         verdict(len(rows) == len(empty) == 4, f"{app} that dies: {len(empty)} of {len(rows)} later steps have no number")
+
+        for metric, error in (("switch p50", 17), ("startup_ms", 150)):
+            band, body = value(records, app, metric), value(records, f"{app}-body", metric)
+            verdict(None not in (band, body) and abs(body - band) <= error, f"{app} {metric}: {band} by the band, {body} by the body")
 
     both = [(r["value"], r["body_ms"]) for r in records if r["metric"] == "switch_sample" and "body_ms" in r]
     near = sum(abs(band - body) <= 17 for band, body in both)

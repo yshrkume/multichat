@@ -108,6 +108,7 @@ def leakcheck(options):
             if neighbour:
                 neighbour.launch()
                 time.sleep(5)
+            always = None
             for number in range(options.rounds):
                 found = one_round(probe, target, mock, options.seconds)
                 if neighbour:
@@ -116,6 +117,9 @@ def leakcheck(options):
                 with open(os.path.join(out, "leakcheck.jsonl"), "a") as file:
                     file.write(json.dumps({"target": target.name, "round": number, **found}) + "\n")
                 print(f"{target.name} round {number}\n{summary(found)}\n", flush=True)
+                suspects = {s["name"] for s in found["suspects"]}
+                always = suspects if always is None else always & suspects
+            print(f"suspects in all {options.rounds} rounds: {', '.join(sorted(always)) or 'none'}")
         except Failed as error:
             sys.exit(f"bench: {error}")
         finally:
