@@ -10,7 +10,7 @@ umask 077
 mkdir -p "$OUT/data"
 chmod 700 "$OUT" "$OUT/data"
 if [ -x "$OUT/open" ]; then "$OUT/open" --quit; fi
-"$SRC/build" "$OUT"
+"$SRC/build" "$OUT" dev.yshrkume.multichat.proto-a
 cat >"$OUT/config.json" <<JSON
 {
   "dataDir": "$OUT/data",

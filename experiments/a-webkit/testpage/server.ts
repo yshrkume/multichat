@@ -42,6 +42,7 @@ Bun.serve({
         clearInterval(timer);
         timer = setInterval(send, Number(url.searchParams.get("ms") ?? 5000));
         return Response.json({ ok: true });
+      case "/go": return Response.redirect(url.searchParams.get("to")!);
       case "/stop": clearInterval(timer); return Response.json({ seq });
       case "/file": return new Response("保存の確認\n", { headers: { "content-type": "application/octet-stream", "content-disposition": "attachment; filename*=UTF-8''%E3%83%86%E3%82%B9%E3%83%88.txt" } });
       default: return new Response("not found", { status: 404 });

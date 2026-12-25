@@ -180,8 +180,30 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
         w.reload()   // no retry limit: a page that crashes on load would loop
     }
 
+    /// A link to another site belongs in the default browser. While the main page is away from its own
+    /// host it is signing in, so nothing leaves the app.
+    func leavesApp(_ url: URL?) -> Bool {
+        guard let url, ["http", "https", "mailto"].contains(url.scheme) else { return false }
+        let home = URL(string: service.url)!.host!
+        let inside = ([home] + (service.internalHosts ?? [])).contains { url.host == $0 || url.host?.hasSuffix("." + $0) == true }
+        return !inside && web?.url?.host == home
+    }
+
+    func openOutside(_ url: URL) {
+        log.write("external", ["service": service.id, "url": url.absoluteString])
+        if config.external != "log" { NSWorkspace.shared.open(url) }
+    }
+
     func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(action.shouldPerformDownload ? .download : .allow)
+        if action.shouldPerformDownload { return decisionHandler(.download) }
+        // The main page may be sent elsewhere to sign in, so only a clicked link leaves the app there.
+        // A small window also leaves by redirect, as Gmail's links do through google.com/url.
+        guard action.targetFrame?.isMainFrame == true, w !== web || action.navigationType == .linkActivated,
+              leavesApp(action.request.url) else { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        openOutside(action.request.url!)
+        // A window opened only to get there, empty or still on about:blank, has nothing left to show.
+        if w !== web, w.backForwardList.currentItem?.url.host == nil { webViewDidClose(w) }
     }
 
     func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -210,14 +232,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
 
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
         let url = action.request.url
-        let home = URL(string: service.url)?.host
-        let blank = url == nil || url!.absoluteString.isEmpty || url!.scheme == "about"
-        // While the main page is away from its own host it is signing in, so nothing leaves the app.
-        let signingIn = web?.url?.host != home
-        let inside = ([home ?? ""] + (service.internalHosts ?? [])).contains { url?.host == $0 || url?.host?.hasSuffix("." + $0) == true }
-        if !blank, !inside, !signingIn {
-            log.write("external", ["service": service.id, "url": url!.absoluteString])
-            if config.external != "log", ["http", "https", "mailto"].contains(url!.scheme) { NSWorkspace.shared.open(url!) }
+        if leavesApp(url) {
+            openOutside(url!)
             return nil
         }
         let size = NSSize(width: f.width?.doubleValue ?? 800, height: f.height?.doubleValue ?? 600)
@@ -360,7 +376,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         log.write("occlusion", ["visible": visible])
         // The selected page is starved too once nobody can see the window.
         guard config.policy == "active", tabs.indices.contains(selected), let web = tabs[selected].web else { return }
-        if visible { show(web) } else { hide(web, tabs[selected]) }
+        place(web, tabs[selected])
     }
 
     @objc func pick(_ item: NSMenuItem) { select(item.tag) }
@@ -372,10 +388,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         let web = next.open()
         let old = tabs.indices.contains(selected) ? tabs[selected] : nil
         selected = index
-        show(web)
+        place(web, next)
         if let old, let oldWeb = old.web {
             if config.policy == "suspended" { old.discard() } else { hide(oldWeb, old) }
         }
+    }
+
+    /// Puts the selected page in the window, or in the beacon while "active" and nobody can see the window.
+    func place(_ web: WKWebView, _ tab: Tab) {
+        if config.policy == "active", !window.occlusionState.contains(.visible) { hide(web, tab) } else { show(web) }
     }
 
     func show(_ web: WKWebView) {

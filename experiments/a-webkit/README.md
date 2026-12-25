@@ -10,6 +10,9 @@ open -n ~/multichat-lab/a/ProtoA.app --args --config <config.json の絶対パ�
 
 起動方法とログの形は [docs/prototypes.md](../../docs/prototypes.md) のとおり。
 
+`build` が作るアプリの bundle identifier は `dev.yshrkume.multichat.proto-a.test`。WebKit は保存領域を bundle identifier ごとに分けるので、
+持ち主の Gmail のログインが入っている `dev.yshrkume.multichat.proto-a` を、確認用のアプリに使わない。
+
 ## Gmail のログインを試す版
 
 ```sh
@@ -29,6 +32,11 @@ scripts/machine-lock build -- experiments/a-webkit/gmail-setup   # ~/multichat-l
 | `throttled` | 画面から外し、`inactiveSchedulingPolicy = .throttle` にする。通信は続くが、背景優先度まで落ちる |
 | `suspended` | ページを破棄し、選んだときに読み直す |
 
+## 外部リンク
+
+サービスのホストと `internalHosts` 以外へのリンクは、既定のブラウザに渡す。本体のページがスクリプトや転送で移る場合と、
+本体が自分のホストを離れている間は、サインインの途中とみなしてアプリの中で開く。
+
 ## 決まりから外れる点
 
 - ログイン情報は `dataDir` に入らない。`WKWebsiteDataStore(forIdentifier:)` の置き場所は `~/Library/WebKit/<bundle id>/WebsiteDataStore/` に固定で、`dataDir/stores.json` には識別子だけを置く。
@@ -43,7 +51,7 @@ scripts/machine-lock build -- experiments/a-webkit/gmail-setup   # ~/multichat-l
 | `"quiet": true` | 通知をバナーなしで通知センターへ送る |
 | `services[].hide`、`inactive`、`bridge` | ページごとに隠し方、方針、通知の橋渡しを変える |
 | `ctl`、`drive.swift` | 状態の読み取り、ページ内のスクリプト、クリック、キー入力 |
-| `picker.swift` | 画面共有の選択画面を操作して閉じる。`getDisplayMedia` を試したら、アプリを終える前に必ず `picker close` を通す |
+| `picker.swift` | 画面共有の選択画面を操作して閉じる。`getDisplayMedia` を試したら、アプリを終える前に必ず `picker close` を通す。すべてのディスプレイを探し、閉じたと確かめられなければ失敗を返す |
 | `testpage/`、`matrix.py` | `bench/` にない機能の確認ページと、裏での遅れの集計 |
 
 ## 作り込んでいないところ
