@@ -1,0 +1,3 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T14:30:02Z	product	Electron 版を試作から分ける	本人の方式決定とログイン領域の分離	docs/brief.md	製品版のプロファイルに試作の認証情報はコピーしない
+2026-12-25T14:30:02Z	verification	検証用のコピーでのみサービスを模擬する	認証や送信なしで復旧と永続化を繰り返し検証するため	tests/journey.js	配布対象の app/ にテスト入口を含めない
