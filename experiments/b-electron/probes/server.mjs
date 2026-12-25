@@ -1,6 +1,7 @@
 // 探針用の最小サーバー。使い方: node server.mjs <port> <log.jsonl>
 //   GET  /            テストページ（*.localhost ならどの名前でも同じ）
 //   GET  /send?service=s1&n=5&gap=1000   WebSocket で番号つきの文を送る
+//   GET  /redirect?to=<URL>   転送する
 //   POST /report      ページと Service Worker の時刻を記録する
 import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
@@ -42,6 +43,7 @@ http.createServer(async (req, res) => {
     }
     return res.end(JSON.stringify(sent))
   }
+  if (url.pathname === '/redirect') return res.writeHead(302, { location: url.searchParams.get('to') }).end()
   if (url.pathname === '/headers') return res.end(JSON.stringify(req.headers))
   if (url.pathname === '/download') {
     res.setHeader('content-disposition', 'attachment; filename="proto-b-download.txt"')
