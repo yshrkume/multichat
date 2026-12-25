@@ -49,6 +49,18 @@ with tempfile.TemporaryDirectory() as work:
     if not overlapped or order[4:] != ["m start", "m end", "b3 start", "b3 end"]:
         sys.exit(f"wrong order: {order}")
 
+    # A measurement that waits for the user to go idle must not hold up builds.
+    waiting = subprocess.Popen([TOOL, "measure", "--idle", "inf", "--", "true"], env=env, stderr=subprocess.PIPE, text=True)
+    if "without user input" not in waiting.stderr.readline():
+        sys.exit("the measurement did not wait for idle")
+    try:
+        subprocess.run([TOOL, "build", "--", "true"], env=env, check=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        sys.exit("a measurement waiting for idle blocked a build")
+    finally:
+        waiting.kill()
+        waiting.wait()
+
     code = subprocess.run([TOOL, "build", "--", "sh", "-c", "exit 7"], env=env).returncode
     if code != 7:
         sys.exit(f"exit code {code}, not the command's 7")
