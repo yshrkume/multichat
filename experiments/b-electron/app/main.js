@@ -35,7 +35,7 @@ const ctx = { electron: require('electron'), config, log, services, select, open
 
 // 探針（probes/）は config の probe で渡す。ふだんは動かない。
 const run = config.probe && require(config.probe)
-if (run) setTimeout(() => { log('probe-timeout'); app.exit(4) }, (config.timeout ?? 280) * 1000)
+if (run) setTimeout(() => { log('probe-timeout'); app.exit(4) }, (config.timeout ?? run.timeout ?? 280) * 1000)
 run?.before?.(ctx)
 
 const sameSite = (a, b) => {
@@ -60,9 +60,19 @@ function wire(svc, wc) {
     if (url === 'about:blank' || sameSite(url, svc.url)) {
       return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: webPreferences(svc) } }
     }
-    ctx.openExternal(url)
+    // file: や独自のスキームを macOS に渡すと、ページが好きなアプリやファイルを開けてしまう。
+    if (/^(https?|mailto):/i.test(url)) ctx.openExternal(url)
+    else log('blocked', { service: svc.id, what: 'open', from: url })
     return { action: 'deny' }
   })
+  wc.on('did-create-window', (child) => wire(svc, child.webContents))
+}
+
+// 埋め込まれた別サイトのページと、その Service Worker には、通知も通話も渡さない。
+function fromService(svc, url, what) {
+  const ok = sameSite(url, svc.url)
+  if (!ok) log('blocked', { service: svc.id, what, from: url })
+  return ok
 }
 
 const webPreferences = (svc) => ({
@@ -178,7 +188,8 @@ app.whenReady().then(async () => {
     const ses = svc.session = session.fromPartition(`persist:${svc.id}`)
     ses.registerPreloadScript({ type: 'service-worker', filePath: path.join(__dirname, 'sw-preload.js') })
     ses.setPermissionRequestHandler((wc, permission, callback, details) => {
-      const allowed = ['notifications', 'media', 'display-capture', 'fullscreen', 'clipboard-sanitized-write'].includes(permission)
+      const allowed = ['notifications', 'media', 'display-capture', 'fullscreen', 'clipboard-sanitized-write'].includes(permission) &&
+        fromService(svc, details.requestingUrl, permission)
       if (config.probe) log('permission', { service: svc.id, permission, allowed, mediaTypes: details.mediaTypes })
       callback(allowed)
     })
@@ -186,14 +197,15 @@ app.whenReady().then(async () => {
     ses.setDisplayMediaRequestHandler((_request, callback) => { log('display-media-fallback', { service: svc.id }); callback(null) }, { useSystemPicker: true })
     ses.serviceWorkers.on('running-status-changed', ({ versionId, runningStatus }) => {
       if (runningStatus !== 'starting') return
-      const ipc = ses.serviceWorkers.getWorkerFromVersionID(versionId)?.ipc
-      ipc?.removeAllListeners('notification') // 止まった Worker が起き直すと、同じ ipc がまた渡される
-      ipc?.on('notification', (_e, type, data) => onNotification(svc, type, data))
+      const worker = ses.serviceWorkers.getWorkerFromVersionID(versionId)
+      if (!worker) return
+      worker.ipc.removeAllListeners('notification') // 止まった Worker が起き直すと、同じ ipc がまた渡される
+      worker.ipc.on('notification', (_e, type, data) => { if (fromService(svc, worker.scope, 'notification')) onNotification(svc, type, data) })
     })
   }
   ipcMain.on('notification', (event, type, data) => {
     const svc = services.find((s) => s.session === event.sender.session)
-    if (svc) onNotification(svc, type, data)
+    if (svc && fromService(svc, event.senderFrame?.origin, 'notification')) onNotification(svc, type, data)
   })
 
   select(services[0])

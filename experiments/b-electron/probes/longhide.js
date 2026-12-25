@@ -1,6 +1,7 @@
 'use strict'
 // 項目3。隠して長くたつと Chromium はタイマーをさらに絞る。7分間、1分ごとに数える。
 const { js, loaded, sleep, get } = require('./lib')
+exports.timeout = 560
 exports.main = async ({ services, log }) => {
   for (const s of services) await loaded(s)
   for (let minute = 0; minute < 7; minute++) {

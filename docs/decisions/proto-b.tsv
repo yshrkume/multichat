@@ -22,3 +22,6 @@ ts	phase	decision	why	evidence	result
 2026-12-25T04:29:42Z	background	active は2つのスイッチ、throttled は Chromium の既定で決まり	7分隠し続けても active の 100ms タイマーは毎分 600 回だった。throttled は1分を過ぎると毎分 7 回、間隔は最大 31 秒になった。WebSocket はどちらも 41ms 以内に届いた	~/multichat-lab/b/runs/longhide-*、background-active-final	できる
 2026-12-25T04:29:42Z	notify	製品では、ページの Notification もすべて本体から、サービス名入りの id で出すのがよいとまとめた	同じ origin を別の保存領域で開いて同じ tag を使うと、先の通知が消え、後の show も来なかった。本体から出した2件は両方残った	~/multichat-lab/b/runs/notify-collision/events.jsonl、electron v45.8.2 platform_notification_service.cc	試作のページ通知は Chromium の経路のまま残した
 2026-12-25T04:29:42Z	review	別のモデルによるこの記録の見直しは省いた	この作業では別のエージェントを起動しない決まり。自分で証拠と突き合わせた	docs/decisions/proto-b.tsv	PR の自動レビューに任せる
+2026-12-25T05:19:13Z	review	許可と通知の橋渡しは、サービスと同じサイトから来た要求だけに絞った。openExternal は http、https、mailto だけにした	自動レビューの指摘。別サイトの iframe にもマイクと通知が通る作りだった。同じサイトまで許すのは、Gmail が別のホスト名の iframe を使うと考えたため（推測）	probes/foreign.js、~/multichat-lab/b/runs/foreign/events.jsonl	iframe からの4つは止まり、サービス自身からの4つは通った
+2026-12-25T05:19:13Z	crash	復旧の時間を、落としてから did-finish-load までで取り直した	自動レビューの指摘。前の探針の ms には固定の待ち時間が入っていて、まとめの数字と出どころが違った	probes/crash.js、~/multichat-lab/b/runs/crash-2	86、69、73ms。どれのあとも WebSocket の文が全サービスに届いた
+2026-12-25T05:19:13Z	lock	13:35:45〜14:13:39 の画面操作の証拠は取り直さない	別の試作の共有ピッカーが画面を占めていたと親から連絡があった。この間に動かしたのは通知を消す作業（14:02）だけ	~/multichat-lab/b/runs/*/events.jsonl の時刻	PR の証拠に当たるものはない
