@@ -59,6 +59,8 @@ Slack、Gmail、Chatwork、Discord、Messenger を1つの窓に並べる入口�
 mkdir -p -m 700 ~/multichat-lab/b/real
 scripts/machine-lock build -- env APP_NAME=multichat-b-login OUT=$HOME/multichat-lab/b/real/app node experiments/b-electron/build.mjs
 install -m 700 experiments/b-electron/real-open ~/multichat-lab/b/real/open
+install -m 700 experiments/b-electron/real-memory ~/multichat-lab/b/real/memory # open --memory が使う
+install -m 600 bench/benchlib/membership.py ~/multichat-lab/b/real/              # 数えるプロセスの決まりは bench と同じ
 ~/multichat-lab/b/real/open            # 5つを並べた窓を前面に出す
 ~/multichat-lab/b/real/open --status   # PID、版、送った UA、サービスごとの未読と通知の件数
 ~/multichat-lab/b/real/open --quit     # 正常に終了する
@@ -68,7 +70,7 @@ install -m 700 experiments/b-electron/real-open ~/multichat-lab/b/real/open
 - `--status` の「裏」は、別のサービスを見ているあいだに届いた分。題名と、ページが出すバッジの数を分けて出す。「読めていない」と出たら、題名の形が想定と違う。
 - 2つの入口は同時に開けない。`gmail/open` の窓が開いていると、`real/open` は閉じ方を示して止まる。
 - Slack のワークスペース名は `~/multichat-lab/services.json` の `slackTeam` から読む。
-- `status.json` の `pages` は、サービスごとの描画プロセスの PID。`--memory` がメモリをサービスに割り当てるために使う。埋め込まれた別のサイトの枠とネットワークのプロセスは「ほか」に入る。
+- `status.json` の `pages` は、サービスごとの描画プロセスの PID。`--memory` がメモリをサービスに割り当てるために使う。埋め込まれた別のサイトの枠とネットワークのプロセスは「ほか」に入る。1つでも読めなければ、記録せずに失敗する。
 - サービスごとの決まりは `app/services.js` にまとめた。
   - 本体の場所（`origin` と `path`）。通知、マイク、カメラ、画面共有は、この `origin` にだけ許す。通知の橋渡しは、この `path` の画面にだけ入れる。
   - 題名から未読を読む形。ページが `navigator.setAppBadge` で出す数も受け取る。
@@ -117,11 +119,15 @@ scripts/machine-lock measure -- experiments/b-electron/probes/upgrade
 
 ```sh
 scripts/machine-lock build -- env OUT=$HOME/multichat-lab/b/mem/2/app node experiments/b-electron/build.mjs
-experiments/b-electron/memory/measure resident layout+raster --out <記録の場所>         # 切替と通知も測る。--quick はメモリだけ、--soak は5分以上隠す
+experiments/b-electron/memory/measure resident layout+raster --out <記録の場所>         # 切替と通知（1サービスに4通）も測る
+experiments/b-electron/memory/measure resident layout+raster --soak --out <記録の場所>  # 330 秒隠してから、1サービスに 20 通ずつ送る
+experiments/b-electron/memory/measure resident layout+raster --quick --out <記録の場所> # メモリだけ
 experiments/b-electron/memory/measure --table <記録の場所>                              # 前の結果を表にする
 ```
 
-`weigh` は1回の起動で中を見る。`breakdown`（内訳）、`show`（戻った直後の1コマ）、`scroll`（コマの数と CPU）、`gpu` がある。`vmmap` を使うので、`ENTITLEMENTS=$PWD/experiments/b-electron/memory/diagnose.plist` と `OUT=$HOME/multichat-lab/b/mem/2/diagnose` を付けて作った .app で動かす。配る .app には付けない。
+通知は、macOS が受け取り、配達した記録が両方あるものだけを届いたと数える。時間を置いて起こす案（`freeze`、`keep*-wake`）は、起こす間隔より長い `--patience 75` を付ける。
+
+`weigh` は1回の起動で中を見る。`breakdown`（内訳）、`show`（戻った直後の1コマ）、`scroll`（コマの数と CPU）、`gpu` がある。`vmmap` を使うので、`ENTITLEMENTS=$PWD/experiments/b-electron/memory/diagnose.plist` と `OUT=$HOME/multichat-lab/b/mem/2/diagnose` を付けて作った .app で動かす。`build.mjs` は、この権限を `multichat-proto-b` にしか付けない。
 
 ```sh
 scripts/machine-lock measure -- experiments/b-electron/memory/weigh <記録の名前> breakdown

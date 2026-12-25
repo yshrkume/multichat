@@ -58,3 +58,9 @@ ts	phase	decision	why	evidence	result
 2026-12-25T14:23:01Z	real	b/real は同じ名前、署名、データのまま作り直し、--light で設定だけを変えられるようにした	名前か署名が変わると、キーチェーンの項目を読めずログインが切れる	~/multichat-lab/b/runs/light-keep	テストページの Cookie、localStorage、IndexedDB は、前の .app、新しい .app の light、素の状態、前の .app の順に開いても残った
 2026-12-25T14:28:43Z	memory	隠れたまま読み直されたとき、通知だけが来たときも、もう一度捨てる	見直しで見つけた。未読の数が変わったときしか捨て直さず、そのほかでは戻ったままになっていた	~/multichat-lab/b/runs/reload-login	読み直しと通知のあと、どちらも捨て直した
 2026-12-25T14:28:43Z	memory	スクロールは、合成が画面に出せたコマを Chromium の記録から数えて比べた	1コマずつの画面の取り込みでは、落ちたコマと変化のないコマを区別できない	~/multichat-lab/b/mem/runs/scroll-gpu、scroll-cpu	各1回。GPU と CPU で差はない。電力は未確認
+2026-12-25T14:36:13Z	review	通知の漏れは、macOS の記録に受け取りと配達が両方あるものだけを届いたと数える	自動レビューの指摘。アプリの show は macOS が配達しなくても出る。full2 と soak2 は、消える前に書き出した usernoted の記録と1通ずつ照合して数え直した	~/multichat-lab/b/mem/runs/oslog、full2-recounted、soak2-recounted	漏れの数は同じ（layout+raster 0/60 と 0/200、keep1-wake 48/60）。遅れの最大は 124.3 から 123.1ms に変わった
+2026-12-25T14:36:13Z	review	GPU の列はネットワークの Helper を数えているという指摘は退けた	Electron の GPU プロセスは Helper (GPU) ではなく Helper の名前で動く。--type=gpu-process の PID で確かめた。候補がないときに落ちる点だけ直した	~/multichat-lab/b/mem/runs/full2-recounted	GPU の列は 184 と 51 MiB で、指摘の約 10 MiB ではない
+2026-12-25T14:36:13Z	review	open --memory は bench と同じ決まりでプロセスを集め、1つでも読めなければ記録せずに失敗する	自動レビューの指摘。抜けた描画プロセスのぶん、少ない合計が残っていた	real-memory、~/multichat-lab/b/real-test	偽のプロセスの木で、全部読める場合、ページがない場合、読み込み前、1つ読めない場合を確かめた
+2026-12-25T14:36:13Z	review	診断用の権限は multichat-proto-b にしか付けられないようにした	自動レビューの指摘。本物のログインを入れる .app に付くと、ほかのプロセスがメモリを読める	build.mjs	multichat-b-login では作る前に止まる
+2026-12-25T14:36:13Z	review	trimLater は、取り消したタイマーを集合からも消す	独立レビューの指摘。隠れたまま通知が来るたびに、取り消したタイマーが残っていた	app/memory.js	通知 1000 回のあとの数が 1001 から 1 になった
+2026-12-25T14:36:13Z	review	'--soak の既定を、実際に測った 330 秒と1サービス 20 通に合わせた	独立レビューの指摘。既定は 40 秒と4通で、README と記録の説明に合わなかった。soak2 は引数で 330 と 20 を渡していた	memory/measure	引数なしの --soak で 330、20、20 になる

@@ -60,14 +60,7 @@ case ${1:-} in
     ;;
   --memory)
     running "$here" || { echo "停止中"; exit 1; }
-    gpu=$(pgrep -P "$pid" -f -- --type=gpu-process || true)
-    # shellcheck disable=SC2046 # PID の並びを、1つずつの引数に分ける
-    /usr/bin/footprint -f bytes $(printf -- '-p %s ' "$pid" $(pgrep -P "$pid")) |
-      jq -Rrs --slurpfile status "$status" --arg gpu "$gpu" --arg mode "$(mode)" --arg at "$(date '+%F %T')" '
-        ($status[0] | (.pages | with_entries({key: "\(.value)", value: .key})) + {"\(.pid)": "本体", ($gpu): "GPU"}) as $names |
-        [scan("\\[([0-9]+)\\]: 64-bit\\s+Footprint: ([0-9]+) B") | {name: ($names[.[0]] // "ほか"), mib: ((.[1] | tonumber) / 1048576)}] |
-        [$at, $mode, "合計 \(map(.mib) | add | round)"] + (group_by(.name) | map("\(.[0].name) \(map(.mib) | add | round)")) | @tsv' |
-      tee -a "$here/memory.tsv"
+    exec "$here/memory" "$pid" "$(mode)"
     ;;
   --quit)
     running "$here" || { echo "停止中"; exit 0; }

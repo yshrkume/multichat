@@ -10,17 +10,19 @@ VARIANT は variants.json の名前。最初に resident（何もしない B）�
 import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(REPO, "bench"))
 from benchlib import report  # noqa: E402
 from benchlib.errors import Failed  # noqa: E402
-from benchlib.measure import MIB, Recorder, Run, describe, system_notifications  # noqa: E402
+from benchlib.measure import LOG_VERBS, MIB, TICK_MS, Recorder, Run, describe  # noqa: E402
 from benchlib.mock import Mock  # noqa: E402
 from benchlib.probe import Probe, build  # noqa: E402
 from benchlib.session import Session, UserActive  # noqa: E402
@@ -32,6 +34,32 @@ LAB = os.path.expanduser("~/multichat-lab/b/mem")
 USER_IS_BACK = 3
 PASSED = ("switches", "settle", "idle", "cold", "dwell", "burst", "gap", "patience", "port")
 SECONDS = {"quick": 100, "full": 270, "soak": 540}
+DEFAULTS = {"settle": 40, "burst": 4, "patience": 10}
+SOAK = {"settle": 330, "burst": 20, "patience": 20}  # 5分半隠してから、1サービスに 20 通ずつ
+
+
+def notified(text, boot):
+    """usernoted の記録から、(サービス, tag) ごとに、macOS が受け取った時刻と配達した時刻を出す。
+
+    ページの通知の番号は n#http://s1.localhost:47550#3、本体が出す通知は s1#unread の形になる。
+    """
+    found = {}
+    for row in (json.loads(line) for line in text.splitlines() if '"eventMessage"' in line):
+        kind = next((kind for verb, kind in LOG_VERBS.items() if row["eventMessage"].startswith(verb)), None)
+        request = re.search(r'req:"(?:n#http://)?([^."#]+)(?:\.localhost:\d+)?#([^"]*)"', row["eventMessage"])
+        if kind and request:
+            found.setdefault(request.groups(), {}).setdefault(kind, boot + row["machTimestamp"] * TICK_MS)
+    return found
+
+
+def system_log(bundle_id, port, since):
+    """bench の system_notifications と同じ記録を、どの通知のものか分かる形で読む。"""
+    predicate = (f'process == "usernoted" AND eventMessage CONTAINS "<NotificationRecord app:\\"{bundle_id}\\"" AND '
+                 f'(NOT eventMessage CONTAINS "#http" OR eventMessage CONTAINS ".localhost:{port}")')
+    begin = datetime.fromtimestamp(since / 1000 - 1).strftime("%Y-%m-%d %H:%M:%S")
+    text = subprocess.run(["/usr/bin/log", "show", "--info", "--start", begin, "--style", "ndjson", "--predicate", predicate],
+                          capture_output=True, text=True, check=True).stdout
+    return notified(text, time.time() * 1000 - time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) / 1e6)
 
 
 class Trial(Run):
@@ -83,7 +111,7 @@ class Trial(Run):
         self.probe.call("unwatch")
 
     def burst(self, count, gap, patience):
-        """5サービスに count 通ずつ送り、macOS が受け取った数を数える。遅れはアプリのログの時刻で測る。"""
+        """5サービスに count 通ずつ送る。macOS が受け取り、配達まで記録したものだけを、届いたと数える。"""
         sent = []
         before = {name: row["unread"] for name, row in self.mock.state().items()}
         for number in range(1, count + 1):
@@ -94,16 +122,15 @@ class Trial(Run):
         deadline = time.monotonic() + patience
         while True:
             self.check_session()
-            shown = {}
-            for event in self.events("notification"):
-                shown.setdefault((event["service"], event["tag"]), event["t"])
-            if set(wanted) <= set(shown) or time.monotonic() > deadline:
+            log = system_log(self.target.bundle_id, self.mock.port, sent[0]["t"])
+            accepted = {key: log[key]["accepted"] for key in wanted if {"accepted", "delivered"} <= set(log.get(key, {}))}
+            if len(accepted) == len(wanted) or time.monotonic() > deadline:
                 break
             time.sleep(1)
-        time.sleep(2)
-        delays = sorted(shown[key] - t for key, t in wanted.items() if key in shown)
-        missing = [key for key in wanted if key not in shown]
-        log = system_notifications(self.target.bundle_id, self.mock.port, sent[0]["t"])
+        delays = sorted(accepted[key] - wanted[key] for key in accepted)
+        missing = [key for key in wanted if key not in accepted]
+        # アプリの show は、macOS が配達しなくても出る。比べるために残すだけで、判定には使わない。
+        shown = {(e["service"], e["tag"]) for e in self.events("notification")}
         final = {}
         for event in self.events("unread"):
             final[event["service"]] = event["count"]
@@ -117,9 +144,9 @@ class Trial(Run):
                 counted.append(at - message["t"])
         self.recorder.write("burst", value=len(missing), sent=len(wanted), uncounted=uncounted,
                             unread_p50=percentile(counted, 50, uncounted), unread_max=max(counted, default=None), missing=[f"{s}#{i}" for s, i in missing],
-                            accepted=len(log["accepted"]), delivered=len(log["delivered"]), p50=percentile(delays, 50, len(missing)),
+                            delivered=len(accepted), without_show=len([key for key in wanted if key not in shown]), p50=percentile(delays, 50, len(missing)),
                             p95=percentile(delays, 95, len(missing)), max=max(delays, default=None), unread=final,
-                            summaries=[[e["service"], e["t"]] for e in self.events("notification") if e["tag"] == "unread"],
+                            summaries=len([key for key, times in log.items() if key[1] == "unread" and "delivered" in times]),
                             unread_wanted={name: row["unread"] for name, row in self.mock.state().items()})
         time.sleep(20)
         self.recorder.write("after_burst_mib", value=round(sum(mib for _, mib in self.footprints().values()), 1))
@@ -247,8 +274,8 @@ def table(path):
         memory = of("memory_mib")
         for r in memory:
             r["renderers"] = sum(p["mib"] for p in r["processes"] if "Renderer" in p["name"])
-            # GPU とネットワークは同じ名前の Helper で動く。大きいほうが GPU
-            r["gpu"] = max(p["mib"] for p in r["processes"] if p["name"].endswith("Helper"))
+            # Electron の GPU とネットワークのプロセスは、どちらも「… Helper」という名前で動く（「Helper (GPU)」は使われない）。大きいほうが GPU
+            r["gpu"] = max((p["mib"] for p in r["processes"] if p["name"].endswith("Helper")), default=None)
         median = spread([r["value"] for r in memory])["median"] if memory else None
         base = base if base is not None else median
         cpu = [r["value"] for r in of("idle_cpu_percent")]
@@ -274,16 +301,16 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--retries", type=int, default=1)
     parser.add_argument("--quick", action="store_true")
-    parser.add_argument("--soak", action="store_true", help="5分以上隠した状態で、メモリ、通知、切替を測る")
+    parser.add_argument("--soak", action="store_true", help="5分半隠した状態で、メモリ、通知、切替を測る")
     parser.add_argument("--extra", type=int, default=0, help="1回の見込み時間に足す秒")
     parser.add_argument("--switches", type=int, default=50)
-    parser.add_argument("--settle", type=int, default=40)
+    parser.add_argument("--settle", type=int, help=f"切替のあと、測るまでに隠しておく秒。既定は {DEFAULTS['settle']}、--soak なら {SOAK['settle']}")
     parser.add_argument("--idle", type=int, default=40)
     parser.add_argument("--cold", type=int, default=2, help="時間を置いた切替の周回")
     parser.add_argument("--dwell", type=int, default=4)
-    parser.add_argument("--burst", type=int, default=4, help="1サービスあたりの通知の数")
+    parser.add_argument("--burst", type=int, help=f"1サービスあたりの通知の数。既定は {DEFAULTS['burst']}、--soak なら {SOAK['burst']}")
     parser.add_argument("--gap", type=float, default=1)
-    parser.add_argument("--patience", type=int, default=10, help="最後の通知を待つ秒")
+    parser.add_argument("--patience", type=int, help=f"最後の通知を待つ秒。既定は {DEFAULTS['patience']}、--soak なら {SOAK['patience']}。凍結や破棄の案では、起こす間隔より長くする")
     parser.add_argument("--port", type=int, default=47550)
     parser.add_argument("--out")
     parser.add_argument("--table", metavar="DIR")
@@ -291,6 +318,9 @@ def main():
     parser.add_argument("--round", type=int, default=0, help=argparse.SUPPRESS)
     parser.add_argument("--attempt", type=int, default=0, help=argparse.SUPPRESS)
     options = parser.parse_args()
+    for key, value in (SOAK if options.soak else DEFAULTS).items():
+        if getattr(options, key) is None:
+            setattr(options, key, value)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # 止められても、開いたアプリとサーバーは終わらせる
     if options.table:
         print(table(os.path.join(options.table, "records.jsonl")))

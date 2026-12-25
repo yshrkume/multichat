@@ -20,6 +20,7 @@ module.exports = (ctx, options) => {
   const nextTrim = new Map()
   function trimLater(svc) {
     clearTimeout(nextTrim.get(svc))
+    timers.get(svc).delete(nextTrim.get(svc)) // 残すと、隠れたまま通知が来るたびに増える
     nextTrim.set(svc, after(svc, options.trim, () => trim(svc)))
   }
   const sleep = (seconds) => new Promise((r) => setTimeout(r, seconds * 1000))
