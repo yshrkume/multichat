@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Copy a build to where nobody rebuilds it, so that every run measures the same app.
+
+  usage: bench/targets/pin NAME APP --source TEXT
+
+The copy goes to ~/multichat-lab/bench/pinned/NAME. pin.json next to it keeps TEXT (which commit the build came
+from), the time and the sha256 of the app, and bench/bench compares that sha256 before every run. A new build needs
+the old copy moved away first. macOS checks a new copy at its first launch, so launch it once before measuring.
+"""
+import argparse
+import hashlib
+import json
+import os
+import plistlib
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from benchlib.pins import PINNED, digest  # noqa: E402
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("name")
+parser.add_argument("app")
+parser.add_argument("--source", required=True)
+options = parser.parse_args()
+
+app = os.path.abspath(os.path.expanduser(options.app))
+folder = os.path.join(PINNED, options.name)
+if os.path.exists(folder):
+    sys.exit(f"pin: {folder} exists")
+# Ferdium offers to replace the owner's copy unless it sits in a folder called Applications.
+inside = "Applications" if os.path.basename(os.path.dirname(app)) == "Applications" else ""
+copy = os.path.join(folder, inside, os.path.basename(app))
+os.makedirs(os.path.dirname(copy))
+subprocess.run(["cp", "-Rc", app, copy], check=True)
+subprocess.run(["codesign", "--verify", "--deep", "--strict", copy], check=True)
+with open(os.path.join(copy, "Contents", "Info.plist"), "rb") as file:
+    executable = os.path.join(copy, "Contents", "MacOS", plistlib.load(file)["CFBundleExecutable"])
+with open(executable, "rb") as file:
+    executable_sha256 = hashlib.file_digest(file, "sha256").hexdigest()
+pin = {"app": copy, "copied_from": app, "source": options.source, "copied_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+       "executable_sha256": executable_sha256, "bundle_sha256": digest(copy)}
+with open(os.path.join(folder, "pin.json"), "w") as file:
+    json.dump(pin, file, ensure_ascii=False, indent=2)
+print(json.dumps(pin, ensure_ascii=False, indent=2))

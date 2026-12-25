@@ -78,14 +78,23 @@ func placeWindow(of pid: pid_t, at rect: CGRect) throws {
   AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
 }
 
+/// When the keyboard or mouse was last used. The caller cannot work this out from an age, because the answer can take
+/// more than 0.1 s to reach it while an app launches.
+private func lastInput() -> UInt64 {
+  while true {
+    let before = now()
+    // The HID state misses Screen Sharing input; this one sees it and ignores postToPid.
+    let age = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    if now() - before < 10_000_000 { return before - UInt64(max(0, age) * 1e9) }
+  }
+}
+
 func session() -> [String: Any] {
   let info = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
-  let anyInput = CGEventType(rawValue: ~0)!
   return [
     "gui": !info.isEmpty, "locked": info["CGSSessionScreenIsLocked"] as? Bool ?? false,
     "display_asleep": CGDisplayIsAsleep(CGMainDisplayID()) != 0,
-    // The HID state misses Screen Sharing input; this one sees it and ignores postToPid.
-    "user_idle_s": CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput),
+    "last_input_ns": lastInput(),
     "accessibility": AXIsProcessTrusted(), "screen_recording": CGPreflightScreenCaptureAccess(),
     "post_events": CGPreflightPostEventAccess(),
   ]

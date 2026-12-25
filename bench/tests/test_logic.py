@@ -1,14 +1,17 @@
 import json
+import os
+import tempfile
 import types
 import unittest
 from unittest import mock
 
-from benchlib import report, screen, windows
+from benchlib import pins, report, screen, windows
 from benchlib.errors import Failed
 from benchlib.load import peaks
 from benchlib.measure import notification_times
 from benchlib.membership import members
-from benchlib.session import Session, UserActive
+from benchlib.probe import uptime_ns
+from benchlib.session import NotAllowed, Session, Unusable, UserActive
 from benchlib.stats import percentile
 from benchlib.target import App
 
@@ -150,27 +153,53 @@ class NotificationTest(unittest.TestCase):
                          {"accepted": [5999.999, 6000.0], "delivered": [6100.0]})
 
 
+class PinTest(unittest.TestCase):
+    def test_any_change_inside_an_app_changes_its_digest(self):
+        with tempfile.TemporaryDirectory() as app:
+            os.mkdir(os.path.join(app, "Resources"))
+            path = os.path.join(app, "Resources", "app.asar")
+            found = []
+            for content in ("one", "two", "one"):
+                with open(path, "w") as file:
+                    file.write(content)
+                found.append(pins.digest(app))
+            os.symlink("Resources", os.path.join(app, "Current"))
+            found.append(pins.digest(app))
+        self.assertEqual(found[0], found[2])
+        self.assertEqual(len(set(found)), 3)
+
+
 class SessionTest(unittest.TestCase):
     USABLE = {"gui": True, "accessibility": True, "screen_recording": True, "post_events": True, "locked": False, "display_asleep": False}
 
-    def probe(self, **state):
-        return types.SimpleNamespace(call=lambda _: {**self.USABLE, **state})
+    def probe(self, idle, **state):
+        """What the probe says when the last input was `idle` seconds before the test began."""
+        return types.SimpleNamespace(call=lambda _: {**self.USABLE, "last_input_ns": self.began - idle * 10**9, **state})
+
+    def setUp(self):
+        self.began = uptime_ns()
 
     def test_input_since_the_start_stops_every_later_app(self):
-        session = Session(self.probe(user_idle_s=200))
-        session.check(self.probe(user_idle_s=200))
+        session = Session(self.probe(200))
+        session.check(self.probe(200))
         for idle in (0, 5, 60):
             with self.assertRaises(UserActive):
-                session.check(self.probe(user_idle_s=idle))
+                session.check(self.probe(idle))
 
     def test_a_key_that_bench_sent_is_not_the_user(self):
-        session = Session(self.probe(user_idle_s=200))
+        session = Session(self.probe(200))
         session.sent_key()
-        session.check(self.probe(user_idle_s=0))
+        session.check(self.probe(0))
 
     def test_a_locked_screen_is_no_place_to_measure(self):
         with self.assertRaisesRegex(Failed, "locked"):
-            Session(self.probe(user_idle_s=200)).check(self.probe(user_idle_s=200, locked=True))
+            Session(self.probe(200)).check(self.probe(200, locked=True))
+
+    def test_only_a_missing_permission_is_beyond_waiting(self):
+        for state, kind in (({"screen_recording": False}, NotAllowed), ({"display_asleep": True}, Unusable)):
+            with self.assertRaises(Unusable) as raised:
+                Session(self.probe(200)).check(self.probe(200, **state))
+            self.assertIs(type(raised.exception), kind)
 
 
 class QuitTest(unittest.TestCase):
@@ -209,41 +238,76 @@ class ReportTest(unittest.TestCase):
     def rows(self, metric, *rows):
         return [{"target": "a", "round": 0, "metric": metric, **row} for row in rows]
 
+    ended = {"target": "a", "round": 0, "metric": "load", "noisy": []}
+
     def line(self, records, title):
         return next(line for line in report.table(records).splitlines() if line.startswith(f"| {title}"))
 
     def test_failed_runs_are_counted_next_to_the_median(self):
-        rows = self.rows("memory_mib", {"value": 200.0}, {"error": "gone"}, {"value": 100.0}, {"value": 300.0})
+        rows = self.rows("memory_mib", {"value": 200.0}, {"error": "gone"}, {"value": 100.0}, {"value": 300.0}) + [self.ended]
         self.assertEqual(self.line(rows, "合計"), "| 合計 footprint (MiB) | 200（100–300、3 回、失敗 1/4） |")
 
     def test_all_failures_print_no_number(self):
         rows = self.rows("memory_mib", {"error": "gone"}) + self.rows("switch_sample", *[{"error": "x"}] * 3) \
-            + self.rows("switch_ms", {"p50": None, "p95": None, "failures": 3})
+            + self.rows("switch_ms", {"p50": None, "p95": None, "failures": 3}) + [self.ended]
         self.assertIn("値なし（失敗 1/1）", self.line(rows, "合計"))
         self.assertIn("値なし（3 回、失敗 3）", self.line(rows, "切替 (ms) p95"))
 
-    def attempt(self, number, attempt, value, *noisy):
+    def attempt(self, number, attempt, value, *noisy, touched=False, blocked=()):
         noisy = [{"name": name, "percent": percent} for name, percent in noisy]
         return [{"target": "a", "round": number, "attempt": attempt, "metric": "memory_mib", "value": value},
-                {"target": "a", "round": number, "attempt": attempt, "metric": "load", "noisy": noisy}]
+                {"target": "a", "round": number, "attempt": attempt, "metric": "load", "noisy": noisy, "touched": touched, "blocked": blocked}]
 
     def test_a_noisy_run_is_replaced_by_its_repeat(self):
         rows = self.attempt(0, 0, 100.0) + self.attempt(1, 0, 900.0, ("mysqld", 99.4)) + self.attempt(1, 1, 200.0)
         self.assertIn("150（100–200、2 回）", self.line(rows, "合計"))
-        self.assertIn("1（mysqld 99%）", self.line(rows, "負荷で外した回"))
+        self.assertIn("負荷 1（mysqld 99%）", self.line(rows, "外した回"))
 
     def test_a_round_that_stays_noisy_leaves_no_numbers(self):
         rows = self.attempt(0, 0, 100.0) + self.attempt(1, 0, 900.0, ("mysqld", 99.4)) + self.attempt(1, 1, 800.0, ("node", 60.0), ("mysqld", 70.0))
         self.assertEqual(self.line(rows, "合計"), "| 合計 footprint (MiB) | 負荷が高く測れない |")
         self.assertIn("負荷が高く測れない", self.line(rows, "切替 (ms) p95"))
-        self.assertIn("2（mysqld 99%、node 60%）", self.line(rows, "負荷で外した回"))
+        self.assertIn("負荷 2（mysqld 99%、node 60%）", self.line(rows, "外した回"))
+        self.assertIn("100（100–100、1 回）", self.line(report.without_noise(rows), "合計"))
+
+    def test_a_run_cut_short_from_outside_is_left_out_and_measured_again(self):
+        rows = self.attempt(0, 0, 900.0, touched=True) + self.attempt(1, 0, 800.0)[:1] + self.attempt(2, 0, 100.0) \
+            + self.attempt(1, 1, 700.0, blocked=["Finder"])
+        self.assertIn("100（100–100、1 回）", self.line(rows, "合計"))
+        self.assertIn("持ち主の入力 1、画面が隠れた 1（Finder）、途中で停止 1", self.line(rows, "外した回"))
+        self.assertEqual(report.left(rows, ["a", "b"], 3), [("a", 0), ("b", 0), ("a", 1), ("b", 1), ("b", 2)])
+        self.assertEqual(report.left(rows + self.attempt(0, 1, 120.0) + self.attempt(1, 2, 140.0), ["a"], 3), [])
+
+    def test_a_run_that_was_stopped_is_open_although_it_cleaned_up(self):
+        rows = self.rows("startup_ms", {"value": 500.0}) + [{**self.ended, "finished": False}]
+        self.assertEqual(report.left(rows, ["a"], 1), [("a", 0)])
+        self.assertIn("途中で停止 1", self.line(rows, "外した回"))
+
+    def test_a_run_set_aside_by_hand_stays_out_of_every_number(self):
+        rows = self.attempt(0, 0, 900.0) + self.attempt(1, 0, 800.0, ("mysqld", 99.0)) + self.attempt(0, 1, 100.0)
+        rows += [{"target": "a", "round": number, "attempt": 0, "metric": "void", "reason": "版が混在"} for number in (0, 1)]
+        self.assertIn("100（100–100、1 回）", self.line(rows, "合計"))
+        self.assertEqual(self.line(rows, "外した回"), "| 外した回 | 版が混在 2 |")
+        self.assertEqual(report.left(rows, ["a"], 2), [("a", 1)])
+
+    def test_a_failure_of_the_app_itself_is_not_measured_again(self):
+        self.assertEqual(report.left(self.rows("memory_mib", {"error": "the app exited"}) + [self.ended], ["a"], 1), [])
+
+    def test_the_footprint_is_broken_down_and_compared(self):
+        def memory(target, value, *sizes):
+            return [{"target": target, "round": 0, "metric": "memory_mib", "value": value,
+                     "processes": [{"name": name, "mib": mib} for name, mib in sizes]}, {**self.ended, "target": target}]
+        rows = memory("a", 200.0, ("main", 80.0), ("page", 50.0), ("page", 70.0)) + memory("b", 130.0, ("main", 130.0))
+        self.assertIn("| a | page | 2 | 120 | 70.0、50.0 |", report.breakdown(rows))
+        self.assertIn("| b | 130 | 65.0% |", report.shares(rows, "a"))
+        self.assertIn("割合は出せない", report.shares(rows, "c"))
 
     def test_an_app_that_was_never_launched_still_gets_a_table(self):
-        rows = self.rows("run", {"load": [1.0, 1.0, 1.0], "app_version": "1", "macos": "27"}) + self.rows("startup_ms", {"error": "someone used the Mac"})
+        rows = self.rows("run", {"load": [1.0, 1.0, 1.0], "app_version": "1", "macos": "27"}) + self.rows("startup_ms", {"error": "the app did not start"}) + [self.ended]
         self.assertIn("値なし（失敗 1/1）", report.markdown(rows))
 
     def test_what_was_not_measured_says_so(self):
-        self.assertIn("未検証", self.line(self.rows("memory_mib", {"value": 1.0}), "起動"))
+        self.assertIn("未検証", self.line(self.rows("memory_mib", {"value": 1.0}) + [self.ended], "起動"))
 
 
 if __name__ == "__main__":

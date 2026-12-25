@@ -8,13 +8,13 @@ import subprocess
 import time
 from datetime import datetime
 
-from . import screen, windows
+from . import pins, screen, windows
 from .errors import Failed
 from .load import LIMIT, Load, peaks
 from .membership import descendants, identity
 from .probe import Probe, uptime_ns
 from .services import COLORS
-from .session import UserActive
+from .session import Unusable, UserActive
 from .stats import percentile
 from .target import App
 
@@ -55,9 +55,24 @@ class Run:
         self.display = probe.call("display")
         self.region = None
         self.placed = None
+        self.blocked = set()
+
+    @contextlib.contextmanager
+    def noticing_strangers(self):
+        """Notes what kept the app from being seen, unless it was the app itself."""
+        try:
+            yield
+        except Unusable as error:
+            self.blocked.add(str(error))
+            raise
+        except windows.Hidden as error:
+            if error.window["pid"] not in {pid for pid, _ in self.app.seen}:
+                self.blocked.add(error.window["owner"])
+            raise
 
     def check_session(self):
-        self.session.check(self.probe)
+        with self.noticing_strangers():
+            self.session.check(self.probe)
         self.load.sample()
 
     def watch(self, region, keep):
@@ -75,7 +90,8 @@ class Run:
 
     def launch(self):
         """From `open` to the first frame that shows the first service."""
-        windows.check_clear([w for w in self.probe.call("windows") if w["layer"] > 0], self.target.window or windows.always_covered(self.display))
+        with self.noticing_strangers():
+            windows.check_clear([w for w in self.probe.call("windows") if w["layer"] > 0], self.target.window or windows.always_covered(self.display))
         self.watch(self.whole_display(), 60 * self.target.startup_seconds)
         time.sleep(0.3)
         frames = self.probe.call("frames", since=0)["frames"]
@@ -123,8 +139,12 @@ class Run:
     def window_rect(self):
         return windows.main_window(self.probe.call("windows"), self.pids(), self.placed)["rect"]
 
-    def check_view(self):
+    def look(self):
         windows.check_view(self.probe.call("windows"), self.pids(), self.placed)
+
+    def check_view(self):
+        with self.noticing_strangers():
+            self.look()
 
     def body_rect(self, window):
         top, left, right, bottom = self.target.body
@@ -134,7 +154,7 @@ class Run:
     def bring_to_front(self):
         for _ in range(20):
             with contextlib.suppress(Failed):
-                return self.check_view()
+                return self.look()
             self.probe.call("activate", pid=self.app.main["pid"])
             time.sleep(0.1)
         self.check_view()
@@ -167,10 +187,12 @@ class Run:
         self.check_session()
         self.bring_to_front()
         try:
-            return self.timed_switch(index, timeout)
-        finally:
-            # A covered window is the better reason, so it replaces whatever the switch raised.
-            self.check_view()
+            result = self.timed_switch(index, timeout)
+        except Failed:
+            self.check_view()  # A covered window is the better reason.
+            raise
+        self.check_view()
+        return result
 
     def timed_switch(self, index, timeout):
         """Returns every way of reading the same frames."""
@@ -305,6 +327,10 @@ class Run:
             self.check_view()
             name = self.target.services[number % len(self.target.services)]
             message = self.mock.request(f"/api/send?service={name}")["sent"][0]
+            if not message["clients"]:
+                missing += 1
+                self.recorder.write("notification_sample", service=name, id=message["id"], pages=0, error="no page was open to receive it")
+                continue
             times = self.wait_for_notification(message)
             by_app = [e["t"] for e in self.events("notification") if e["service"] == name and e["tag"] == str(message["id"])]
             sample = {"service": name, "id": message["id"], "value": elapsed_ms(message, times["accepted"]),
@@ -382,6 +408,7 @@ def measure(probe, target, recorder, mock, options, session):
         "notification_ms": lambda: run.notifications(options.notifications),
     }
     pending = wanted(options)
+    touched = finished = False
     try:
         run.check_session()
         if mock and target.message_delay_ms:
@@ -409,10 +436,15 @@ def measure(probe, target, recorder, mock, options, session):
             except Failed as error:
                 recorder.write(pending[0], error=str(error))
             pending.pop(0)
+        finished = True
     except Failed as error:
+        touched = isinstance(error, UserActive)
         for name in pending:
             recorder.write(name, error=str(error))
+        finished = True
     finally:
+        # Without the probe, every step failed for a reason that has nothing to do with the app.
+        finished = finished and probe.process.poll() is None
         with contextlib.suppress(Failed):
             probe.call("unwatch")
         run.load.sample(now=True)
@@ -421,7 +453,9 @@ def measure(probe, target, recorder, mock, options, session):
             recorder.write("quit", killed=run.app.quit())
         # After quit, which finds the processes of an app that failed before its first step.
         busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
-        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], load=os.getloadavg())
+        noisy = [{**p, "parents": run.load.ancestors(p["pid"])} for p in busiest if p["percent"] >= LIMIT]
+        recorder.write("load", busiest=busiest[:10], noisy=noisy, touched=touched, finished=finished,
+                       blocked=sorted(run.blocked), load=os.getloadavg())
 
 
 def wanted(options):
@@ -430,8 +464,8 @@ def wanted(options):
     return ["startup_ms", *(name for name, amount in asked.items() if amount)]
 
 
-def describe(target, recorder):
-    recorder.write("run", app_version=target.version, bundle_id=target.bundle_id, load=os.getloadavg(), macos=macos_version(),
+def describe(target, recorder, settings):
+    recorder.write("run", settings=settings, app=target.app, app_sha256=pins.check(target.app), app_version=target.version, bundle_id=target.bundle_id, load=os.getloadavg(), macos=macos_version(),
                    services=target.services, urls=target.urls, config=target.config)
 
 

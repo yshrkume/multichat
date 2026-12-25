@@ -23,3 +23,10 @@ ts	phase	decision	why	evidence	result
 2026-12-25T06:44:51Z	selftest	faults と disturbed を1回の measure で取り直した	1回目は通知の時計の誤りと、Electron の元の回が負荷で外れたことで、4種類の確認が残っていた	evidence/raw/bench/final2、evidence/bench/summary.md	20 項目すべて合格。8分 20 秒
 2026-12-25T06:44:51Z	session	持ち主の入力の基準を、アプリごとではなく1回の実行で1つにし、leakcheck でも使う	前のアプリの終了中に入力があっても、次のアプリを起動していた	PR #7 の2回目の自動レビュー、bench/benchlib/session.py	マウスの入力を1つ送ると止まり、次のアプリは起動しなかった（final2 の minwk-touched）
 2026-12-25T06:44:51Z	view	窓の位置を決めない対象では、起動の前に画面の中央だけを見る	画面全体を見ると、隅にある入力メソッドの小さな窓でも失敗する。1280×800 の窓は、どこに開いても中央を通る	bench/benchlib/windows.py の always_covered	Ferdium と Chrome の設定は窓の位置を書いていない。起動後の検査は実際の窓の位置で行う
+2026-12-25T10:32:59Z	compare	正式な比較を macOS 27.0.1 で行う。Ferdium 7.2.3 と B の常駐を先にそろえ、C は3回で止め、A は3回だけ取る	持ち主が更新を後にすると決めた。B のメモリの結果で本体を作るかを決めるため	親スレッドの指示、evidence/bench/comparison.md	常駐の B は Ferdium 7.2.3 の 69.7%
+2026-12-25T10:32:59Z	compare	ほかの窓、持ち主の入力、途中の停止で抜けた回は、アプリの失敗ではなく測り直しの対象にする	C の許可のダイアログが残っていて、6対象とも起動せずに全項目が失敗と数えられた。続けると5回分を使い切る	evidence/raw/bench/shakedown-1、bench/benchlib/report.py	同じ --out で続きから測れる。外した回と理由は表に残る
+2026-12-25T10:32:59Z	session	最後の入力の時刻は、何秒前かではなく、読んだ側で計算した時刻で受け取る	Ferdium の起動で返事が 0.1 秒以上遅れ、15 分触られていないのに入力ありと判定した	evidence/raw/bench/shakedown-3、bench/probe/Input.swift	300 回読んで差は 0.003ms。以後の 50 回で誤判定 0
+2026-12-25T10:32:59Z	pin	対象は計測専用の写しに固定し、毎回 sha256 を確かめる	main に入った B はもう変わらないと思い込み、担当のビルド先を指していた。計測の合間に作り直されていた	bench/targets/pin、bench/benchlib/pins.py	B の9回を集計から外し、常駐の5回を写しで取り直した
+2026-12-25T10:32:59Z	load	計測の列に並ぶ前に、1コアの 50% を使うプロセスがなくなるまで待つ。50% の境目は変えない	36 回のうち 18 回が負荷で外れた。半分以上がバックアップと、別スレッドのテストだった	evidence/bench/comparison.md	変えたあとの 14 回で外れたのは2回
+2026-12-25T10:32:59Z	report	負荷の残る対象の数値を出さない規則は変えず、途中で止めた比較を見る --partial を別に足す	結果を見てから規則を緩めないため	bench/bench	C はこの指定で、静かだった3回だけを集計した
+2026-12-25T11:02:50Z	compare	止めた回は、後片付けをして終わっても未完了として測り直す。後片付けは最初のシグナルでだけ始める	PR #17 の自動レビューの指摘。実機で試すと、Ctrl-C では補助のプロセスも落ち、止めた回がアプリの失敗に見えた	evidence/raw/bench/stop-midway-3	Ctrl-C と kill の両方で、残ったプロセス 0。同じコマンドで測り直した

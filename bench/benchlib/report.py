@@ -23,15 +23,42 @@ def noisy_runs(records):
     return {run_of(r): r["noisy"] for r in records if r["metric"] == "load" and r["noisy"]}
 
 
-def quiet(records):
-    noisy = noisy_runs(records)
-    return [r for r in records if run_of(r) not in noisy]
+def touched_runs(records):
+    """The runs that stopped because someone used the Mac."""
+    return {run_of(r) for r in records if r["metric"] == "load" and r.get("touched")}
+
+
+def blocked_runs(records):
+    """The runs in which something else hid the app, with its name."""
+    return {run_of(r): r["blocked"] for r in records if r["metric"] == "load" and r.get("blocked")}
+
+
+def cut_runs(records):
+    """The runs that were stopped before every metric had a value or a reason, or that never got as far as the app."""
+    return {run_of(r) for r in records} - {run_of(r) for r in records if r["metric"] == "load" and r.get("finished", True)}
+
+
+def void_runs(records):
+    """The runs that someone set aside by hand, with the reason."""
+    return {run_of(r): r["reason"] for r in records if r["metric"] == "void"}
+
+
+def usable(records):
+    """Without the runs that say nothing about the app. Its own failures stay."""
+    dropped = {*noisy_runs(records), *touched_runs(records), *blocked_runs(records), *cut_runs(records), *void_runs(records)}
+    return [r for r in records if run_of(r) not in dropped]
 
 
 def unresolved(records):
-    """Targets with a round that stayed noisy however often it was repeated."""
-    settled = {run_of(r)[:2] for r in quiet(records)}
-    return {r["target"] for r in records if run_of(r)[:2] not in settled}
+    """Targets with a round that another process spoilt however often it was repeated."""
+    settled = {run_of(r)[:2] for r in usable(records)}
+    return {target for target, number, _ in set(noisy_runs(records)) - set(void_runs(records)) if (target, number) not in settled}
+
+
+def left(records, names, rounds):
+    """The rounds of each target that still lack a usable run."""
+    settled = {run_of(r)[:2] for r in usable(records)}
+    return [(name, number) for number in range(rounds) for name in names if (name, number) not in settled]
 
 
 def number(value):
@@ -68,22 +95,27 @@ def sampled_cells(records, metric):
     return cells
 
 
-def noise_cell(records):
-    if not any(r["metric"] == "load" for r in records):
-        return "未検証"
-    noisy = noisy_runs(records)
+def dropped_cell(records):
+    void = Counter(void_runs(records).values())
+    records = [r for r in records if run_of(r) not in void_runs(records)]
+    noisy, touched, blocked, cut = noisy_runs(records), touched_runs(records), blocked_runs(records), cut_runs(records)
     worst = {}
     for process in (p for found in noisy.values() for p in found):
         worst[process["name"]] = max(worst.get(process["name"], 0), process["percent"])
     names = "、".join(f"{name} {percent:.0f}%" for name, percent in sorted(worst.items(), key=lambda item: -item[1]))
-    return f"{len(noisy)}（{names}）" if noisy else "0"
+    parts = [f"{reason} {count}" for reason, count in void.items()]
+    parts += [f"負荷 {len(noisy)}（{names}）"] if noisy else []
+    parts += [f"持ち主の入力 {len(touched)}"] if touched else []
+    parts += [f"画面が隠れた {len(blocked)}（{'、'.join(sorted(set().union(*blocked.values())))}）"] if blocked else []
+    parts += [f"途中で停止 {len(cut)}"] if cut else []
+    return "、".join(parts) or "0"
 
 
 def table(records):
-    """A noisy run counts for nothing but the last row. A target that never got a quiet one has no numbers."""
+    """A run that was spoilt from outside counts for nothing but the last row. A target that never got a quiet one has no numbers."""
     names = list(dict.fromkeys(r["target"] for r in records))
     hopeless = unresolved(records)
-    by_name = {name: [r for r in quiet(records) if r["target"] == name] for name in names}
+    by_name = {name: [r for r in usable(records) if r["target"] == name] for name in names}
     lines = ["| 項目 | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for metric, title in SINGLE:
         cells = [TOO_BUSY if name in hopeless else single_cell([r for r in by_name[name] if r["metric"] == metric]) for name in names]
@@ -92,7 +124,7 @@ def table(records):
         columns = [[TOO_BUSY] * 2 if name in hopeless else sampled_cells(by_name[name], metric) for name in names]
         for index, percent in enumerate(("p50", "p95")):
             lines.append(f"| {title} {percent} | " + " | ".join(cells[index] for cells in columns) + " |")
-    lines.append("| 負荷で外した回 | " + " | ".join(noise_cell([r for r in records if r["target"] == name]) for name in names) + " |")
+    lines.append("| 外した回 | " + " | ".join(dropped_cell([r for r in records if r["target"] == name]) for name in names) + " |")
     return "\n".join(lines)
 
 
@@ -101,12 +133,14 @@ def conditions(records):
     for name in dict.fromkeys(r["target"] for r in records):
         rows = [r for r in records if r["target"] == name]
         runs = [r for r in rows if r["metric"] == "run"]
+        builds = {r.get("app_sha256", "記録なし")[:12] for r in usable(rows) if r["metric"] == "run"}
         agents = {p["agent"] for r in rows if r["metric"] == "pages" for p in r["loaded"]}
         loads = [r["load"][0] for r in rows if "load" in r]
         lines.append(f"- {name}: 版 {', '.join(sorted({r['app_version'] for r in runs}))}、macOS {', '.join(sorted({r['macos'] for r in runs}))}、"
                      f"{len(runs)} 走、負荷平均 {min(loads):.1f}–{max(loads):.1f}")
+        lines += [f"  - アプリの sha256: {'、'.join(sorted(builds))}"] if builds else []
         lines += [f"  - UA: `{agent}`" for agent in sorted(agents)]
-        errors = Counter((r["metric"], r["error"]) for r in rows if "error" in r)
+        errors = Counter((r["metric"], r["error"]) for r in usable(rows) if "error" in r)
         lines += [f"  - 失敗 {count} 件: {metric}: {error}" for (metric, error), count in errors.most_common()]
         killed = [path for r in rows if r["metric"] == "quit" for path in r["killed"]]
         lines += [f"  - 終了に応じず止めたプロセス: {len(killed)}"] if killed else []
@@ -119,5 +153,43 @@ def conditions(records):
     return "\n".join(lines)
 
 
-def markdown(records):
-    return f"{table(records)}\n\n{conditions(records)}\n"
+def without_noise(records):
+    """For a comparison that was stopped early: the quiet runs so far count although others are still open."""
+    noisy = noisy_runs(records)
+    return [r for r in records if run_of(r) not in noisy]
+
+
+def memory_runs(records):
+    """The good footprint rows of each target, smallest total first."""
+    found = {}
+    for row in usable(records):
+        if row["metric"] == "memory_mib" and "error" not in row:
+            found.setdefault(row["target"], []).append(row)
+    return {name: sorted(rows, key=lambda r: r["value"]) for name, rows in found.items() if name not in unresolved(records)}
+
+
+def breakdown(records):
+    """Which processes make up the footprint, in the run with the median total."""
+    lines = ["| 対象 | プロセス | 数 | 計 (MiB) | 1つずつ (MiB) |", "|---|---|---|---|---|"]
+    for name, rows in memory_runs(records).items():
+        kinds = {}
+        for process in rows[(len(rows) - 1) // 2].get("processes", []):
+            kinds.setdefault(process["name"], []).append(process["mib"])
+        for kind, sizes in sorted(kinds.items(), key=lambda item: -sum(item[1])):
+            each = "、".join(number(size) for size in sorted(sizes, reverse=True))
+            lines.append(f"| {name} | {kind} | {len(sizes)} | {number(sum(sizes))} | {each} |")
+    return "\n".join(lines)
+
+
+def shares(records, base):
+    """Median footprint of each target as a share of the base's."""
+    medians = {name: spread([r["value"] for r in rows])["median"] for name, rows in memory_runs(records).items()}
+    if base not in medians:
+        return f"{base} の合計 footprint がないので、割合は出せない。"
+    return "\n".join([f"| 対象 | 合計 footprint の中央値 (MiB) | {base} に対する割合 |", "|---|---|---|",
+                      *(f"| {name} | {number(median)} | {100 * median / medians[base]:.1f}% |" for name, median in medians.items())])
+
+
+def markdown(records, base=None):
+    parts = [table(records), *([shares(records, base)] if base else []), breakdown(records), conditions(records)]
+    return "\n\n".join(parts) + "\n"
