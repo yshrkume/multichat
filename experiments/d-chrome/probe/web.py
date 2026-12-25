@@ -161,6 +161,8 @@ def automation(name="discord", rounds="3"):
 # --- 5. devices, files, input, windows --------------------------------------------------------
 
 def media():
+    """Never pick a real screen here. Chrome then opens macOS's own share picker, which stays over the whole
+    screen after Chrome is gone and blocks everybody else's work on this Mac."""
     raw = Raw("media")
     bench = Bench(raw)
     attempt = "navigator.mediaDevices.%s.then(s=>s.getTracks().map(t=>[t.kind,t.label,t.readyState,t.getSettings().width||0]),e=>e.name+': '+e.message)"
@@ -196,24 +198,6 @@ def media():
         bench.stop()
 
 
-def share():
-    """A real capture of the screen, chosen by a switch instead of by hand. The frames stay inside the page."""
-    raw = Raw("share")
-    bench = Bench(raw)
-    grab = """navigator.mediaDevices.getDisplayMedia({video:true}).then(async s=>{const t=s.getVideoTracks()[0],v=document.createElement('video');
-    v.srcObject=s;v.muted=true;await v.play();let n=0;const tick=()=>{n++;v.requestVideoFrameCallback(tick)};v.requestVideoFrameCallback(tick);
-    await new Promise(r=>setTimeout(r,2000));const out=[t.label,t.readyState,v.videoWidth,v.videoHeight,n];t.stop();return out},e=>e.name+': '+e.message)"""
-    chrome, target, session = app_window("share", url("s1"), ["--auto-select-desktop-capture-source=Entire screen"])
-    try:
-        chrome.call("Browser.setPermission", permission={"name": "notifications"}, setting="granted", origin=url("s1")[:-1])
-        time.sleep(3)
-        raw.note("share", result=chrome.eval(session, grab, gesture=True, timeout=30))
-        raw.screen("after")
-    finally:
-        chrome.stop()
-        bench.stop()
-
-
 SETUP = """document.body.innerHTML='<textarea id=t rows=3 cols=60 style="font-size:20px"></textarea><br><input type=file id=f>'
 +'<a id=dl href="data:application/octet-stream,proto-d" download="proto-d.bin">d</a>';window.log=[];
 for(const k of ['compositionstart','compositionupdate','compositionend','input'])t.addEventListener(k,e=>log.push([k,e.data]));1"""
@@ -225,6 +209,7 @@ def typing():
     chrome, target, session = app_window("typing", url("s1"))
     before = tool("input", "current")[0]
     try:
+        chrome.call("Browser.setPermission", permission={"name": "notifications"}, setting="granted", origin=url("s1")[:-1])
         time.sleep(3)
         chrome.eval(session, SETUP)
         chrome.call("Target.activateTarget", targetId=target)
@@ -514,7 +499,7 @@ def pwa(attribution=""):
                  changed=sorted(k for k in before.keys() & after.keys() if before[k] != after[k]))
 
 
-PROBES = {f.__name__.replace("_", "-"): f for f in (pwa, occlusion, sites, automation, media, share, typing, windows, routing, upgrade, update_notice, owners)}
+PROBES = {f.__name__.replace("_", "-"): f for f in (pwa, occlusion, sites, automation, media, typing, windows, routing, upgrade, update_notice, owners)}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in PROBES:

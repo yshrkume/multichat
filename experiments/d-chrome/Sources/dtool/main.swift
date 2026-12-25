@@ -151,6 +151,7 @@ case "text": // any characters, typed without an input method
         let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)!
         let units = Array(String(c).utf16)
         e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        e.flags = [] // or modifiers of the previous shortcut turn the text into more shortcuts
         post(e)
         usleep(10_000)
     }

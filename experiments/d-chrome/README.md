@@ -61,6 +61,6 @@ scripts/machine-lock measure -- experiments/d-chrome/probe/web.py <名前> [引�
 ```
 
 - `run.py`：`allow`、`isolation`、`shell`、`notify`、`wipe`、`recovery`
-- `web.py`：`pwa`、`occlusion`、`sites`、`automation`、`media`、`share`、`typing`、`windows`、`routing`、`upgrade`、`update-notice`、`owners`
+- `web.py`：`pwa`、`occlusion`、`sites`、`automation`、`media`、`typing`、`windows`、`routing`、`upgrade`、`update-notice`、`owners`
 - 模擬サービスは `feat/bench` の `bench/serve` を `~/multichat-lab/d/benchsrc` に置き、ポート 47140 で動かす。
 - キーとクリックは、対象のプロセスへ直接送るか、自分の窓が前面にあるときだけ送る。前面が違えば、何も送らずに止まる。
