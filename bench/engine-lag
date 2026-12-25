@@ -1,0 +1,591 @@
+#!/usr/bin/env python3
+"""エンジンのセキュリティ更新が、公開から何日で届くかを公開資料から計算する。
+
+usage: bench/engine-lag --cache DIR [--until ISO8601] [--out DIR]
+
+python3 の標準ライブラリ、git、gh（公開リポジトリの読み取りだけ）を使う。
+取得した生データは --cache に残し、次回はそれを読む。取り直すときは別の DIR を渡す。
+--out を渡すと、summary.md と明細の TSV を書く。
+"""
+import argparse
+import collections
+import csv
+import datetime as dt
+import html
+import io
+import json
+import pathlib
+import re
+import statistics
+import subprocess
+import sys
+import urllib.request
+
+UTC = dt.timezone.utc
+PENDING = "未到達"
+
+Post = collections.namedtuple("Post", "at version cves")          # Chrome 安定版の告知
+Fix = collections.namedtuple("Fix", "cve bug severity post")      # 告知に載った CVE
+Build = collections.namedtuple("Build", "at name chromium notes", defaults=("",))  # Electron / CEF の配布物
+
+
+def ver(text):
+    return tuple(int(p) for p in text.split("."))
+
+
+def show(version):
+    return ".".join(map(str, version))
+
+
+def when(text):
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
+
+
+def days(start, end):
+    return (end - start).total_seconds() / 86400
+
+
+class Source:
+    """取得と保存。解釈はしない。"""
+
+    def __init__(self, cache):
+        self.cache = pathlib.Path(cache)
+        self.cache.mkdir(parents=True, exist_ok=True)
+
+    def keep(self, name, produce):
+        path = self.cache / name
+        if not path.exists():
+            data = produce()
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(data)
+            tmp.rename(path)
+        return path.read_text()
+
+    def url(self, name, url):
+        def produce():
+            request = urllib.request.Request(url, headers={"User-Agent": "engine-lag"})
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.read()
+        return self.keep(name, produce)
+
+    def run(self, name, *argv):
+        return self.keep(name, lambda: subprocess.run(argv, check=True, stdout=subprocess.PIPE).stdout)
+
+
+def plain(markup):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", markup)))
+
+
+# --- Chrome -----------------------------------------------------------------
+
+def blog_posts(src, since, until, strict_from):
+    """Chrome Releases ブログのデスクトップ向けの告知。(安定版, 延長安定版) を返す。
+
+    CVE を集計に使う strict_from 以降の告知に、読めない CVE が1件でもあれば止まる。"""
+    stable, extended, seen = [], [], set()
+    start = since
+    while start < until:
+        end = start + dt.timedelta(days=14)
+        name = f"blog-{start:%Y%m%d}.json"
+        feed = json.loads(src.url(name, (
+            "https://chromereleases.googleblog.com/feeds/posts/default/-/Desktop%20Update?alt=json&max-results=150"
+            f"&published-min={start:%Y-%m-%dT00:00:00Z}&published-max={end:%Y-%m-%dT00:00:00Z}")))["feed"]
+        entries = feed.get("entry", [])
+        total = int(feed["openSearch$totalResults"]["$t"])
+        if total != len(entries):
+            sys.exit(f"engine-lag: {name}: {total} 件のうち {len(entries)} 件しか取れない")
+        for entry in entries:
+            title, text = entry["title"]["$t"], plain(entry["content"]["$t"])
+            at = when(entry["published"]["$t"])
+            if entry["id"]["$t"] in seen or at >= until or re.search("early stable", title, re.I):
+                continue
+            seen.add(entry["id"]["$t"])
+            is_extended = title.lower().startswith("extended stable")
+            if not (is_extended or title.lower().startswith("stable channel update")):
+                continue
+            version = re.search(r"\d+\.0\.\d+\.\d+", text)
+            if not version:
+                sys.exit(f"engine-lag: 版が読めない告知: {at} {title}")
+            cves = {}
+            for bug, severity, cve in re.findall(
+                    r"\[\s*(\d{8,10})\s*\]\s*(Critical|High|Medium|Low)?\s*(CVE-\d+-\d+)", text):
+                cves[cve] = (bug, severity)
+            missed = set(re.findall(r"CVE-\d+-\d+", text)) - set(cves)
+            if missed and at >= strict_from:
+                sys.exit(f"engine-lag: {at:%F} {title}: 番号を読めない CVE {sorted(missed)}")
+            post = Post(at, ver(version.group()), cves)
+            (extended if is_extended else stable).append(post)
+        start = end
+    return sorted(stable), sorted(extended)
+
+
+def chrome_releases(src, channel):
+    data = json.loads(src.url(f"chrome-{channel}.json", (
+        f"https://versionhistory.googleapis.com/v1/chrome/platforms/mac_arm64/channels/{channel}"
+        "/versions/all/releases?page_size=1000&order_by=starttime%20desc")))
+    rows = []
+    for r in data["releases"]:
+        serving = r["serving"]
+        rows.append((when(serving["startTime"]),
+                     when(serving["endTime"]) if "endTime" in serving else None,
+                     ver(r["version"]), r["fraction"], r["fractionGroup"]))
+    return rows
+
+
+def rollout_done(rows, version, after, until, share=0.95):
+    """version 以上の版の配信率の合計が share に届いた最初の時刻。段階配信は fractionGroup 200 に出る。"""
+    phased = [r for r in rows if r[4] == "200"]
+    for at in sorted({r[0] for r in phased if after - dt.timedelta(days=1) <= r[0] < until}):
+        total = sum(r[3] for r in phased if r[0] <= at and (r[1] is None or r[1] > at) and r[2] >= version)
+        if total >= share:
+            return at
+    return None
+
+
+# --- Chromium の枝、Electron、CEF ---------------------------------------------
+
+BUG_LINE = re.compile(r"(?im)^[>\s]*(?:Bug|Fixed)\s*[:=](.*)$")
+
+
+def bugs_in(text):
+    return {b for line in BUG_LINE.findall(text) for b in re.findall(r"\b\d{8,10}\b", line)}
+
+
+def branch_fixes(src, last):
+    """枝の先頭から last までのコミットを読み、bug 番号 → 最初に入った版 を返す（chromium/src だけ）。"""
+    major, _, branch, _ = last
+    text = src.url(f"log-{show(last)}.json", (
+        "https://chromium.googlesource.com/chromium/src/+log/"
+        f"{major}.0.{branch}.0..{show(last)}?format=JSON&n=9000"))
+    data = json.loads(text.split("\n", 1)[1])
+    if data.get("next"):
+        sys.exit(f"engine-lag: {show(last)} のログが途中で切れている")
+    # 枝では「Incrementing VERSION to N」のあとに積まれたコミットが、タグ N に入る
+    found, patch = {}, 0
+    for commit in reversed(data["log"]):
+        bump = re.match(r"Incrementing VERSION to \d+\.0\.\d+\.(\d+)", commit["message"])
+        if bump:
+            patch = int(bump.group(1))
+            continue
+        for bug in bugs_in(commit["message"]):
+            found.setdefault(bug, (major, 0, branch, patch))
+    return found
+
+
+def electron_builds(src, since, until):
+    """安定版の一覧。日時は GitHub の公開時刻、Chromium の版は releases.electronjs.org。"""
+    chromium = {r["version"]: ver(r["chrome"])
+                for r in json.loads(src.url("electron.json", "https://releases.electronjs.org/releases.json"))
+                if "chrome" in r}
+    builds, page = [], 1
+    while True:
+        rows = json.loads(src.run(f"electron-gh-{page}.json", "gh", "api",
+                                  f"repos/electron/electron/releases?per_page=100&page={page}"))
+        for r in rows:
+            name = r["tag_name"].lstrip("v")
+            if "-" not in name and when(r["published_at"]) < until:
+                builds.append(Build(when(r["published_at"]), name, chromium[name], r["body"]))
+        if not rows or when(rows[-1]["published_at"]) < since:
+            return sorted(builds)
+        page += 1
+
+
+def newest_series(builds):
+    """つねに最も新しいメジャーを追う人が受け取る版だけを残す。"""
+    line, major = [], 0
+    for b in builds:
+        if ver(b.name)[0] >= major:
+            major = ver(b.name)[0]
+            line.append(b)
+    return line
+
+
+def electron_patches(src, build):
+    """その版の patches/ にある個別修正の bug 番号。"""
+    repo = src.cache / "electron"
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, stdout=subprocess.PIPE).stdout
+
+    def produce():
+        if not repo.exists():
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            git("remote", "add", "origin", "https://github.com/electron/electron.git")
+            git("sparse-checkout", "set", "patches")
+        git("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", "tag", "v" + build.name)
+        git("checkout", "-q", "-f", "v" + build.name)
+        found = set()
+        for path in (repo / "patches").rglob("*.patch"):
+            found |= bugs_in(path.read_text(errors="replace"))
+        return "\n".join(sorted(found)).encode()
+    return set(src.keep(f"electron-patches-{build.name}.txt", produce).split())
+
+
+def cef_builds(src, until):
+    index = json.loads(src.url("cef.json", "https://cef-builds.spotifycdn.com/index.json"))
+    return sorted(
+        Build(min(when(f["last_modified"]) for f in v["files"]), v["cef_version"].split("+")[0],
+              ver(v["chromium_version"]))
+        for v in index["macosarm64"]["versions"]
+        if v["channel"] == "stable" and min(when(f["last_modified"]) for f in v["files"]) < until)
+
+
+def first(builds, test, after=None):
+    for b in builds:
+        if (after is None or b.at >= after) and test(b):
+            return b
+    return None
+
+
+# --- WebKit -----------------------------------------------------------------
+
+def apple_releases(src, since, until):
+    """macOS の最新系列のセキュリティ更新と、そこに載った WebKit Bugzilla 番号。"""
+    page = src.url("apple.html", "https://support.apple.com/en-us/100100")
+    rows = []
+    for row in re.findall(r"(?s)<tr.*?</tr>", page):
+        cells = [plain(c).strip() for c in re.findall(r"(?s)<t[dh].*?</t[dh]>", row)]
+        name = re.match(r"macOS (?:Tahoe|Golden Gate) ([\d.]+)|Background Security.*", cells[0] if cells else "")
+        link = re.search(r'href="(https://support\.apple\.com/en-us/(\d+))"', row)
+        if not name or not link:
+            continue
+        at = dt.datetime.strptime(cells[-1], "%d %b %Y").replace(tzinfo=UTC)
+        rows.append((at, name.group(1), link.group(1), link.group(2)))
+    newest, out = (0,), []
+    for at, version, url, number in sorted(rows, key=lambda r: (r[0], ver(r[1] or "0"))):
+        if version and ver(version)[0] < newest[0]:
+            continue                       # 新しいメジャーが出たあとの旧系列の更新は、対象の Mac に来ない
+        newest = max(newest, ver(version) if version else newest)
+        if since <= at < until:
+            text = plain(src.url(f"apple-{number}.html", url))
+            bugs = [b for group in re.findall(r"WebKit Bugzilla:\s*(\d+(?:\s*,\s*\d+)*)", text)
+                    for b in re.findall(r"\d+", group)]
+            out.append((at, "macOS " + version if version else "Background Security Improvement", url,
+                        sorted(set(bugs))))
+    # 同じ日に 26.x と 27 が出たら、新しいほうだけを残す
+    last = {}
+    for r in out:
+        last[r[0]] = r
+    # 何度も載る bug は、最初に載った更新で届いたと数える
+    result, known = [], set()
+    for at, name, url, bugs in (last[k] for k in sorted(last)):
+        result.append((at, name, url, bugs, [b for b in bugs if b not in known]))
+        known.update(bugs)
+    return result
+
+
+def webkit_commits(src, until):
+    """公開リポジトリで bug 番号が最初に現れたコミットの日時。(main だけ, リリース枝も含む) を返す。"""
+    def index(*revisions):
+        def produce():
+            repo = src.cache / "webkit.git"
+            if not repo.exists():
+                subprocess.run(["git", "clone", "-q", "--bare", "--filter=tree:0",
+                                "https://github.com/WebKit/WebKit.git", str(repo)], check=True)
+            log = subprocess.run(["git", "-C", str(repo), "log", "-z", "--format=%cI%n%B", *revisions],
+                                 check=True, stdout=subprocess.PIPE).stdout.decode(errors="replace")
+            rows = set()
+            for entry in log.removesuffix("\0").split("\0"):
+                at, body = entry.split("\n", 1)
+                for bug in re.findall(r"bugs\.webkit\.org/show_bug\.cgi\?id=(\d+)", body):
+                    rows.add(f"{when(at).isoformat()}\t{bug}")
+            return "\n".join(sorted(rows)).encode()
+        found = {}
+        for row in src.keep(f"webkit-{revisions[0].strip('-')}.tsv", produce).splitlines():
+            at, bug = row.split("\t")
+            if when(at) < until:
+                found.setdefault(bug, when(at))
+        return found
+    return index("main"), index("--branches")
+
+
+# --- 集計 -------------------------------------------------------------------
+
+def spread(pairs, until):
+    """(開始, 到着または None) の列から、中央値、最悪、件数、未到達の数を作る。
+
+    未到達は until までの経過日数を下限として入れる。中央値以下に未到達があるか、
+    未到達が1件でもある最悪には「以上」を付ける。"""
+    if not pairs:
+        return {"n": 0, "median": "不明", "worst": "不明", "pending": 0}
+    values = sorted((days(s, e if e else until), e is None) for s, e in pairs)
+    median = statistics.median(v for v, _ in values)
+    lower = any(p for v, p in values if v <= median)
+    worst, pending = values[-1][0], sum(p for _, p in values)
+    return {"n": len(values), "median": f"{median:.1f}" + (" 以上" if lower else ""),
+            "worst": f"{worst:.1f}" + (" 以上" if pending else ""),
+            "pending": pending}
+
+
+def share_current(wanted, arrivals, since, until):
+    """最新の版が手元で使える時間の割合。wanted は (公開日時, 版)、arrivals は (届いた日時, 版)。"""
+    edges = sorted({since, until, *(at for at, _ in wanted + arrivals if since < at < until)})
+    good = 0
+    for a, b in zip(edges, edges[1:]):
+        want = max(v for at, v in wanted if at <= a)
+        have = max((v for at, v in arrivals if at <= a), default=(0,))
+        good += days(a, b) * (have >= want)
+    return good / days(since, until)
+
+
+def table(header, rows):
+    out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    return "\n".join(out)
+
+
+def stamp(at):
+    return f"{at:%Y-%m-%d %H:%M}" if at else PENDING
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--cache", required=True)
+    parser.add_argument("--until", default=dt.datetime.now(UTC).isoformat(timespec="seconds"))
+    parser.add_argument("--out")
+    args = parser.parse_args()
+    until = when(args.until)
+    if until > dt.datetime.now(UTC):
+        parser.error("--until に未来は指定できない")
+    since = until - dt.timedelta(days=183)
+    year = until - dt.timedelta(days=365)
+    src = Source(args.cache)
+    text, files = io.StringIO(), {}
+
+    def say(*parts):
+        print(*parts, file=text)
+
+    say(f"期間 {since:%Y-%m-%d} から {until:%Y-%m-%d %H:%M} UTC。日数は小数第1位まで。「以上」は未到達を含む下限。\n")
+
+    # Chrome
+    posts, ext_posts = blog_posts(src, year, until, since)
+    api = chrome_releases(src, "stable")
+    window = [p for p in posts if p.at >= since]
+    security = [p for p in window if p.cves]
+    rows = []
+    for p in security:
+        served = min((r[0] for r in api if r[2][:3] == p.version[:3] and 0 <= r[2][3] - p.version[3] <= 1), default=None)
+        rows.append((p, served, rollout_done(api, p.version, p.at, until)))
+    files["chrome.tsv"] = [("published", "version", "cves", "api_first_served", "rollout_95pct")] + [
+        (stamp(p.at), show(p.version), len(p.cves), stamp(s), stamp(d)) for p, s, d in rows]
+    rollouts = [(p.at, d) for p, _, d in rows]
+    chrome = spread(rollouts, until)
+    say(f"## Chrome 安定版 (mac_arm64)\n\n安定版の告知 {len(window)} 件、うち CVE を含むもの {len(security)} 件、CVE の延べ "
+        f"{sum(len(p.cves) for p in security)} 件。告知から配信率 95% まで: 中央値 {chrome['median']} 日、最悪 {chrome['worst']} 日、"
+        f"未完了 {chrome['pending']} 件。\n")
+    share = collections.Counter()
+    for start, end, v, fraction, group in api:
+        if group == "200" and start <= until and (end is None or end > until):
+            share[v[0]] += fraction
+    say("until 時点の安定版チャンネルの配信率: " + "、".join(f"{m} が {s:.1%}" for m, s in sorted(share.items())) + "\n")
+
+    # 延長安定版
+    extended = {}
+    for start, _, v, fraction, _ in chrome_releases(src, "extended"):
+        if fraction > 0:
+            extended[v] = min(start, extended.get(v, start))
+    ext_window = sorted((at, v) for v, at in extended.items() if since <= at < until)
+
+    electron_all = electron_builds(src, year, until)
+    line = newest_series(electron_all)
+    cef = cef_builds(src, until)
+
+    in_window = [b for b in line if b.at >= since]
+    engine = [b for b in in_window if b.name.endswith(".0.0")
+              or re.search(r"Updated Chromium to|Backported fix", b.notes)]
+    say(f"配布の回数: 最新系列の Electron 安定版 {len(in_window)} 回（エンジンに変更があるもの {len(engine)} 回）、"
+        f"CEF stable は全系列で {sum(b.at >= since for b in cef)} ビルド。\n")
+
+    # メジャー版の追従
+    majors, seen = [], set()
+    for p in posts:
+        if p.version[0] not in seen:
+            seen.add(p.version[0])
+            majors.append(p)
+    majors = majors[1:]                       # 期間の先頭は途中から見ているので除く
+    rows, lag_e, lag_c = [], [], []
+    for p in majors:
+        e = first(electron_all, lambda b: b.chromium[0] == p.version[0])
+        same = first(electron_all, lambda b: b.chromium[0] == p.version[0] and b.chromium >= p.version)
+        c = first(cef, lambda b: b.chromium[0] == p.version[0] and b.chromium >= p.version)
+        rows.append((show(p.version), stamp(p.at),
+                     f"{e.name} ({show(e.chromium)}) {days(p.at, e.at):+.1f}" if e else "なし",
+                     f"{same.name} {days(p.at, same.at):+.1f}" if same else "なし",
+                     f"{c.name} {days(p.at, c.at):+.1f}" if c else "なし"))
+        if same:
+            lag_e.append((p.at, same.at))
+        if c:
+            lag_c.append((p.at, c.at))
+    first_e = [(p.at, e.at) for p in majors
+               if (e := first(electron_all, lambda b: b.chromium[0] == p.version[0]))]
+    say("## メジャー版の追従（直近1年、日数は Chrome 安定版の告知から）\n")
+    say(table(("Chrome 安定版", "告知", "同じメジャーの最初の Electron 安定版", "同じ版以上を載せた Electron", "同じ版以上を載せた CEF stable"), rows))
+    summary = []
+
+    def add(name, pairs):
+        s = spread(pairs, until)
+        summary.append((name, s["median"], s["worst"], s["n"], s["pending"]))
+
+    add("Chrome: 告知 → 配信率 95%", rollouts)
+    add("Electron: メジャー追従（最初の安定版、1年）", first_e)
+    add("Electron: メジャー追従（Chrome 安定版と同じ版以上、1年）", lag_e)
+    add("CEF: メジャー追従（Chrome 安定版と同じ版以上、1年）", lag_c)
+
+    # 同じ系列のパッチ（延長安定版が基準）
+    rows, pair_e, pair_c = [], [], []
+    for at, v in ext_window:
+        e = first(line, lambda b: b.chromium[0] == v[0] and b.chromium >= v)
+        c = first(cef, lambda b: b.chromium[0] == v[0] and b.chromium >= v)
+        # 次の系列に移った後は、その系列の最初の版で追い付いたとみなす
+        e = e or first(line, lambda b: b.chromium[0] > v[0], at)
+        c = c or first(cef, lambda b: b.chromium[0] > v[0], at)
+        pair_e.append((at, e and e.at))
+        pair_c.append((at, c and c.at))
+        rows.append((stamp(at), show(v), e.name if e else PENDING, f"{days(at, e.at):.1f}" if e else f"{days(at, until):.1f}+",
+                     c.name if c else PENDING, f"{days(at, c.at):.1f}" if c else f"{days(at, until):.1f}+"))
+    files["branch.tsv"] = [("extended_stable_at", "version", "electron", "electron_days", "cef", "cef_days")] + rows
+    add("Electron: 系列内（延長安定版の版番号）", pair_e)
+    add("CEF: 系列内（延長安定版の版番号）", pair_c)
+
+    # 安定版と同じ版以上になるまで
+    add("Electron: Chrome 安定版の版以上になるまで",
+        [(p.at, (b := first(line, lambda b: b.chromium >= p.version)) and b.at) for p in security])
+    add("CEF: Chrome 安定版の版以上になるまで",
+        [(p.at, (b := first(cef, lambda b: b.chromium >= p.version)) and b.at) for p in security])
+
+    # 「最新の安定版」と言える時間の割合
+    wanted = [(p.at, p.version) for p in posts]
+    major_only = [(at, v[:1]) for at, v in wanted]
+    done = [(d, p.version) for p in posts if (d := rollout_done(api, p.version, p.at, until))]
+    out = []
+    for name, arrivals in (("Chrome（配信率 95% に達した版）", done),
+                           ("Electron 最新安定版", [(b.at, b.chromium) for b in line]),
+                           ("CEF stable（最も新しい版）", [(b.at, b.chromium) for b in cef])):
+        out.append((name, f"{share_current(wanted, arrivals, since, until):.0%}",
+                    f"{share_current(major_only, [(at, v[:1]) for at, v in arrivals], since, until):.0%}"))
+    say("\n## Chrome 安定版の最新の告知に追い付いていた時間の割合\n")
+    say(table(("方式", "版番号が同じか上", "メジャーが同じか上"), out))
+
+    # CVE ごと
+    fixes, known = [], set()
+    for p in security:
+        for cve, (bug, severity) in sorted(p.cves.items()):
+            if cve not in known:
+                known.add(cve)
+                fixes.append(Fix(cve, bug, severity or "不明", p))
+    branch = {}                               # (major, bug) → 枝で最初に入った版
+    for major in sorted({v[0] for _, v in ext_window}):
+        last = max(v for v in extended if v[0] == major and extended[v] < until)
+        for bug, v in branch_fixes(src, last).items():
+            branch[major, bug] = v
+    for p in ext_posts:                       # 延長安定版の告知が CVE を載せていれば、V8 なども拾える
+        for bug, _ in p.cves.values():
+            key = p.version[0], bug
+            branch[key] = min(p.version, branch.get(key, p.version))
+    base = [b for b in line if b.at < since][-1:]
+    recent = base + [b for b in line if b.at >= since]
+    patches = {b.name: electron_patches(src, b) for b in recent}
+
+    def on_branch(build, fix):
+        v = branch.get((build.chromium[0], fix.bug))
+        return build.chromium >= fix.post.version or (v is not None and build.chromium >= v)
+
+    rows, per = [], collections.defaultdict(list)
+    for f in fixes:
+        e = first(recent, lambda b: on_branch(b, f) or f.bug in patches[b.name])
+        e_version = first(recent, lambda b: on_branch(b, f))
+        c = first(cef, lambda b: on_branch(b, f))
+        how = "-" if not e else "版番号" if e_version and e_version.name == e.name else "個別の取り込み"
+        rows.append((f.cve, f.bug, f.severity, show(f.post.version), stamp(f.post.at),
+                     e.name if e else PENDING, stamp(e and e.at), how, stamp(e_version and e_version.at),
+                     c.name if c else PENDING, stamp(c and c.at)))
+        for key in ("すべて", f.severity):
+            per[key].append((f, e, e_version, c, how))
+    files["cve.tsv"] = [("cve", "bug", "severity", "chrome", "published", "electron", "electron_at", "electron_by",
+                         "electron_by_version_at", "cef", "cef_at")] + rows
+    say("\n## CVE ごと（Chrome 安定版の告知 → その修正を確認できた最初の版）\n")
+    out = []
+    for key in ("すべて", "Critical", "High", "Medium", "Low", "不明"):
+        group = per.get(key)
+        if not group:
+            continue
+        for name, index in (("Electron", 1), ("Electron（版番号だけで数えた場合）", 2), ("CEF stable", 3)):
+            pairs = [(g[0].post.at, g[index] and max(g[index].at, g[0].post.at)) for g in group]
+            s = spread(pairs, until)
+            waits = [days(a, b) for a, b in pairs if b]
+            out.append((key, name, s["n"], s["median"], s["worst"], f"{sum(w <= 3 for w in waits) / len(pairs):.0%}",
+                        f"{sum(w <= 7 for w in waits) / len(pairs):.0%}", s["pending"]))
+            if key in ("すべて", "Critical", "High"):
+                add(f"{name}: CVE（{key}）", pairs)
+    say(table(("深刻度", "方式", "件数", "中央値", "最悪", "3日以内", "7日以内", "未確認"), out))
+    kinds = collections.Counter(g[4] for g in per["すべて"])
+    say("\nElectron に入った経路: " + "、".join(f"{k} {n} 件" for k, n in kinds.most_common()))
+
+    # WebKit
+    commits, anywhere = webkit_commits(src, until)
+    releases = [r for r in apple_releases(src, year, until) if r[0] >= since]
+    rows, detail, pairs, committed, unknown, only_branch, late = [], [], [], [], 0, 0, 0
+    for at, name, url, bugs, new in releases:
+        # 日付しか分からないので、その日の 17:00 UTC（10:00 PDT）に出たとみなす
+        shipped = at + dt.timedelta(hours=17)
+        waits = []
+        for bug in new:
+            detail.append((name, bug, *(stamp(c[bug]) if bug in c else "なし" for c in (commits, anywhere)),
+                           f"{days(anywhere[bug], shipped):.1f}" if bug in anywhere else "不明"))
+            if bug in anywhere:
+                committed.append((min(anywhere[bug], shipped), shipped))
+            if bug not in commits:
+                unknown += bug not in anywhere
+                only_branch += bug in anywhere
+                continue
+            landed = commits[bug]
+            if landed > shipped:
+                late += 1
+                landed = shipped
+            waits.append(days(landed, shipped))
+            pairs.append((landed, shipped))
+        rows.append((f"{at:%Y-%m-%d}", name, len(bugs), len(new), len(waits),
+                     f"{statistics.median(waits):.1f}" if waits else "-", f"{max(waits):.1f}" if waits else "-", url))
+    files["webkit.tsv"] = [("released", "name", "webkit_bugs", "new_bugs", "found_upstream", "median_days", "worst_days", "url")] + rows
+    files["webkit-bugs.tsv"] = [("name", "bug", "first_commit_on_main", "first_commit_anywhere", "days_from_first_commit")] + detail
+    say("\n## WebKit（公開リポジトリの main に入ってから macOS の更新まで）\n")
+    say(table(("公開日", "更新", "WebKit の bug", "うち初出", "main で見つかった", "中央値", "最悪", "一次資料"), rows))
+    say(f"\nmain にない bug は、リリース枝だけにある {only_branch} 件と、どの枝にもない {unknown} 件（除外）。配布より後に main へ出た bug {late} 件（0 日として算入）。")
+    public = [(a, b) for a, b in pairs if a < b]
+    add("WebKit: main → macOS（すべて）", pairs)
+    add("WebKit: main → macOS（配布より先に公開されていた修正だけ）", public)
+    add("WebKit: 最初のコミット（枝を含む） → macOS", committed)
+    webkit_days = [r[0] for r in releases if r[3]]
+    gaps = [days(a, b) for a, b in zip(webkit_days, webkit_days[1:])]
+    say(f"WebKit の修正を含む macOS の更新 {len(webkit_days)} 回。間隔は中央値 {statistics.median(gaps):.0f} 日、最長 {max(gaps):.0f} 日。")
+
+    # Ferdium
+    rows = []
+    for tag in ("v7.1.2", "v7.2.0", "v7.2.1", "v7.2.2", "v7.2.3"):
+        package = json.loads(src.run(f"ferdium-{tag}.json", "gh", "api", "-H", "Accept: application/vnd.github.raw",
+                                     f"repos/ferdium/ferdium-app/contents/package.json?ref={tag}"))
+        at = when(src.run(f"ferdium-{tag}-at.txt", "gh", "api", f"repos/ferdium/ferdium-app/releases/tags/{tag}",
+                          "--jq", ".published_at").strip())
+        used = package["devDependencies"]["electron"]
+        chromium = {r["version"]: r for r in json.loads(src.url("electron.json", ""))}
+        latest = max((b for b in electron_builds(src, year, until) if b.at < at), key=lambda b: ver(b.name))
+        used_at = when(chromium[used]["fullDate"])
+        rows.append((tag, f"{at:%Y-%m-%d}", used, chromium[used]["chrome"], latest.name, show(latest.chromium),
+                     f"{days(used_at, at):.0f}"))
+    say("\n## Ferdium\n")
+    say(table(("版", "公開日", "Electron", "Chromium", "その時点の最新 Electron", "その Chromium", "載せた Electron の古さ（日）"), rows))
+
+    say("\n## まとめ\n")
+    say(table(("測ったもの", "中央値（日）", "最悪（日）", "件数", "未到達"), summary))
+    print(text.getvalue())
+    if args.out:
+        out_dir = pathlib.Path(args.out)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "summary.md").write_text("# engine-lag の出力\n\n" + text.getvalue())
+        for name, rows in files.items():
+            with open(out_dir / name, "w", newline="") as f:
+                csv.writer(f, delimiter="\t", lineterminator="\n").writerows(rows)
+
+
+if __name__ == "__main__":
+    main()
