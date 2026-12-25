@@ -58,8 +58,10 @@ def idle_seconds():
     since = graphics.CGEventSourceSecondsSinceLastEventType
     since.restype = ctypes.c_double
     since.argtypes = [ctypes.c_int32, ctypes.c_uint32]
-    hid_state, any_input = 1, 0xFFFFFFFF
-    return since(hid_state, any_input)
+    # Combined session state (0) sees Screen Sharing input, which the HID state (1) misses.
+    # It ignores events posted with postToPid, so a benchmark does not reset it.
+    combined_session, any_input = 0, 0xFFFFFFFF
+    return since(combined_session, any_input)
 
 
 def wait_idle(seconds):

@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory() as work:
         sys.exit("a command under the lock failed")
 
     order = open(log).read().splitlines()
-    if set(order[:4]) != {"b1 start", "b2 start", "b1 end", "b2 end"} or order[4:] != ["m start", "m end", "b3 start", "b3 end"]:
+    overlapped = set(order[:2]) == {"b1 start", "b2 start"} and set(order[2:4]) == {"b1 end", "b2 end"}
+    if not overlapped or order[4:] != ["m start", "m end", "b3 start", "b3 end"]:
         sys.exit(f"wrong order: {order}")
 
     code = subprocess.run([TOOL, "build", "--", "sh", "-c", "exit 7"], env=env).returncode
