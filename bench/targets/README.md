@@ -97,7 +97,7 @@ Chrome へは写せないので、Chrome では別にログインする。
 | franz-custom-website（テスト用） | 1.5.1 | 1.5.1 |
 
 アプリに同梱された標準のレシピで、起動のたびに `launches.jsonl` に版が残る。UA を書き換えるのは discord（Discord のアプリを名乗る）と messenger（`Ferdium` と `Electron` を除く）。
-Slack は持ち主のワークスペース名が要る。今は仮に `app` としているので、Ferdium では Slack の紹介ページが開く（`target` の `SERVICES`）。
+Slack のワークスペース名は、git に入れず `~/multichat-lab/services.json` に `{"slackTeam": "<名前>"}` と書く（`<名前>.slack.com` の部分）。ないときは仮に `app` とし、Ferdium では Slack の紹介ページが開く。
 Gmail は、ログイン前だと紹介ページ（`workspace.google.com`）が開くことがある。
 
 ## Chrome の注意
