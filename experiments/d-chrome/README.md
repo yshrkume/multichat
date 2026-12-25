@@ -37,6 +37,15 @@ open -n experiments/d-chrome/build/ProtoD.app --args --config /絶対パス/conf
 
 合計メモリは、ProtoD と、`--user-data-dir` が `dataDir` の下にある Chrome の全プロセスを足す。`crashpad` の補助プロセスは launchd の子になるので、親子関係だけで拾うと漏れる。
 
+## Gmail のログインを試す
+
+`gmail-open` は、ProtoD を通さずに、実 Chrome のアプリの窓で Gmail だけを開く。`~/multichat-lab/d/gmail/open` に置いて使う。`--quit` で終了、`--status` で PID、版、UA を出す。
+
+- CDP も `--use-mock-keychain` も使わない。Cookie の暗号化には、Chrome が持ち主の Chrome と同じキーチェーンの項目（Chrome Safe Storage）を使う見込み。許可画面は出なかった。
+- UA は、同じ実行ファイルを空のプロファイルで動かし、模擬サービスで受けた値。動いている窓に直接は聞けない。
+- 窓の題名はページの題名になり、方式の名前は出せない。`--window-name` は効かなかった。
+- 開いている間に Dock の Chrome やほかのアプリのリンクを押すと、この窓の Chrome が受け取るおそれがある。先に自分の Chrome を起動しておくと避けられる見込み。
+
 ## 確認用の Chrome
 
 `probe/` は、持ち主の Chrome と名義を分けるために、Chrome for Testing の複製を使う。Google の配布元から取り、公開されている md5 と照合した。
