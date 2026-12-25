@@ -74,7 +74,7 @@ def compare(options):
     os.makedirs(out, exist_ok=True)
     passed = [f"--{name}={getattr(options, name)}" for name in SETTINGS]
     # Each turn of the machine lock can mean a long wait, so take as many runs into one as fit in its 10 minutes.
-    seconds = 40 + options.switches * 0.75 + options.settle + options.idle + options.notifications * 1.2
+    seconds = 40 + options.switches * 0.75 + options.settle + options.idle + options.notifications * 2
     together = max(1, int(560 // seconds))
     records = os.path.join(out, "records.jsonl")
     names = {path: Target(path, options.port, options.query).name for path in options.targets}

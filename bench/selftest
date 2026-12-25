@@ -25,7 +25,7 @@ APPS = ("minwk", "electron")
 FAULTS = {
     "": {},
     "loaded": {"config": {"faults": {"extraMb": 100, "burnPercent": 30}}},
-    "slow": {"config": {"faults": {"switchDelayMs": 200}}, "messageDelayMs": 300},
+    "slow": {"config": {"faults": {"switchDelayMs": 200}}, "messageDelayMs": 1500},
 }
 # Launches vary more than anything else, so these are repeated on their own.
 LAUNCHES = {"launch": {}, "late": {"config": {"faults": {"launchDelayMs": 500}}}}
@@ -53,7 +53,7 @@ EXPECTED = [
     ("", "loaded", "idle_cpu_percent", 30, 3),
     ("", "slow", "switch p50", 200, 10),
     ("", "slow", "switch p95", 200, 17),
-    ("", "slow", "notification p50", 300, 15),
+    ("", "slow", "notification p50", 1500, 15),
     ("launch", "late", "startup_ms", 500, 100),
 ]
 

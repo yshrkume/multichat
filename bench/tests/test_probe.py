@@ -63,6 +63,17 @@ class ProbeTest(unittest.TestCase):
                 self.probe.call("processes")
 
 
+    def test_cpu_time_is_in_nanoseconds(self):
+        child = subprocess.Popen([sys.executable, "-c", "while True: pass"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        time.sleep(1)
+        ours = next(p["cpu_ns"] for p in self.probe.call("processes") if p["pid"] == child.pid) / 1e9
+        by_ps = next(seconds for (pid, _), seconds in cpu_seconds().items() if pid == child.pid)
+        self.assertGreater(by_ps, 0.3)
+        self.assertAlmostEqual(ours, by_ps, delta=0.1)
+
+
 class LoadTest(unittest.TestCase):
     def test_a_busy_process_is_found_and_an_idle_one_is_not(self):
         started = [subprocess.Popen([sys.executable, "-c", code]) for code in ("while True: pass", "import time; time.sleep(60)")]

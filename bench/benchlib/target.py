@@ -99,14 +99,19 @@ class App:
         self.main = None
         self.launched = None
         self.launched_wall = None
+        self.before = set()
         self.seen = {}
 
     def processes(self):
-        return self.probe.call("processes", arguments=[rule["argument"] for rule in self.target.root_rules])
+        """`arguments` of each names the root rules it matches, and one more number if its command line holds the data folder."""
+        return self.probe.call("processes", arguments=[*(rule["argument"] for rule in self.target.root_rules), self.target.data])
+
+    def started(self, processes):
+        return [p for p in processes if p["path"] == self.target.executable and identity(p) not in self.before and p["ppid"] == 1]
 
     def launch(self):
         self.target.write_config()
-        before = {identity(p) for p in self.processes()}
+        self.before = {identity(p) for p in self.processes()}
         env = [part for key, value in self.target.env.items() for part in ("--env", f"{key}={value}")]
         self.launched_wall = time.time()
         self.launched = uptime_ns()
@@ -115,8 +120,7 @@ class App:
             raise Failed(f"open: {opened.stderr.strip()}")
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            started = [p for p in self.processes()
-                       if p["path"] == self.target.executable and identity(p) not in before and p["ppid"] == 1]
+            started = self.started(self.processes())
             if len(started) == 1:
                 self.main = started[0]
                 return
@@ -144,10 +148,14 @@ class App:
 
     def quit(self):
         """Ask politely, then kill what is left. Returns the paths that had to be killed."""
-        if not self.main:
+        if not self.launched:
             return []
         processes = self.processes()
-        roots = self.roots(processes)
+        if self.main:
+            roots = self.roots(processes)
+        else:
+            # The launch failed. Only the data folder on its command line proves that a copy is ours and not the owner's.
+            roots = [p["pid"] for p in self.started(processes) if len(self.target.root_rules) in p["arguments"]]
         self.seen.update((identity(p), p) for p in members(processes, roots))
         for pid in roots:
             os.kill(pid, signal.SIGTERM)

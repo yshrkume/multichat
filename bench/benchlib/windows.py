@@ -16,17 +16,19 @@ def check_clear(windows, rect):
             raise Failed(f"a window of {window['owner']} (layer {window['layer']}) covers the app")
 
 
-def main_window(windows, pids):
-    """The app's largest window, the one in front if several are as large."""
+def main_window(windows, pids, placed=None):
+    """The app's window at `placed`, or its largest before it was placed. An app with one window per service stacks them, so take the front one."""
     mine = [w for w in windows if w["pid"] in pids and w["layer"] == 0]
+    if placed:
+        mine = [w for w in mine if all(abs(a - b) <= 2 for a, b in zip(w["rect"], placed))]
     if not mine:
-        raise Failed("the app has no window on screen")
+        raise Failed(f"the app has no window {'where it was placed' if placed else 'on screen'}")
     return max(mine, key=lambda w: w["rect"][2] * w["rect"][3])
 
 
-def check_view(windows, pids):
+def check_view(windows, pids, placed=None):
     """`windows` is every window on screen, front to back."""
-    window = main_window(windows, pids)
+    window = main_window(windows, pids, placed)
     check_clear(windows[:windows.index(window)], window["rect"])
     front = next(w for w in windows if w["layer"] == 0)
     if front["pid"] not in pids:

@@ -1,10 +1,15 @@
+import json
+import types
 import unittest
+from unittest import mock
 
 from benchlib import report, screen, windows
 from benchlib.errors import Failed
 from benchlib.load import peaks
+from benchlib.measure import notification_times
 from benchlib.membership import members
 from benchlib.stats import percentile
+from benchlib.target import App
 
 
 def process(pid, ppid, responsible=None, path="x"):
@@ -107,6 +112,14 @@ class ViewTest(unittest.TestCase):
             with self.subTest(name), self.assertRaises(Failed):
                 windows.check_view([*self.SYSTEM, *found], {100})
 
+    def test_once_placed_the_app_is_judged_by_that_window_and_not_by_a_larger_dialog_of_its_own(self):
+        place, dialog = [60, 60, 1280, 828], window(100, (0, 30, 1500, 1000))
+        windows.check_view([window(100), window(100)], {100}, place)  # one window per service, stacked
+        with self.assertRaisesRegex(Failed, "covers"):
+            windows.check_view([dialog, window(100)], {100}, place)
+        with self.assertRaisesRegex(Failed, "where it was placed"):
+            windows.check_view([dialog], {100}, place)
+
     def test_a_floating_window_elsewhere_hides_nothing(self):
         windows.check_view([window(300, (0, 0, 144, 58), 101), window(100), window(200)], {100})
 
@@ -114,6 +127,32 @@ class ViewTest(unittest.TestCase):
         windows.check_clear(self.SYSTEM, [0, 0, 1920, 1080])
         with self.assertRaisesRegex(Failed, r"UserNotificationCenter \(layer 8\)"):
             windows.check_clear([*self.SYSTEM, window(300, (859, 217, 260, 318), 8, "UserNotificationCenter")], [60, 60, 1280, 828])
+
+
+class NotificationTest(unittest.TestCase):
+    def line(self, message, ticks):
+        return json.dumps({"timestamp": "2026-12-25 15:01:01.557000+0900", "eventMessage": message, "machTimestamp": ticks})
+
+    def test_times_come_from_the_ticks_and_not_from_the_printed_clock(self):
+        record = '<NotificationRecord app:"x" ident:"1">'
+        text = "\n".join(["Filtering the log data", self.line(f"Added request {record}", 24_000_000),
+                          self.line(f"Adding new request, remove notifications similar to: {record}", 23_999_976), self.line(f"Delivering {record}", 26_400_000)])
+        found = notification_times(text, boot=5000)
+        self.assertEqual({kind: [round(t, 3) for t in times] for kind, times in found.items()},
+                         {"accepted": [5999.999, 6000.0], "delivered": [6100.0]})
+
+
+class QuitTest(unittest.TestCase):
+    def test_after_a_failed_launch_only_the_copy_with_our_data_folder_is_stopped(self):
+        copy = {"ppid": 1, "path": "/Chrome", "start": 1, "arguments": []}
+        owners, ours = {**copy, "pid": 501, "responsible": 501}, {**copy, "pid": 502, "responsible": 502, "arguments": [0]}
+        lists = iter([[owners, ours], [owners]])
+        probe = types.SimpleNamespace(call=lambda *_, **__: next(lists))
+        app = App(probe, types.SimpleNamespace(root_rules=[], data="/lab/data", executable="/Chrome"))
+        app.launched = 1
+        with mock.patch("os.kill") as kill:
+            self.assertEqual(app.quit(), [])
+        self.assertEqual([call.args[0] for call in kill.call_args_list], [502])
 
 
 class LoadTest(unittest.TestCase):

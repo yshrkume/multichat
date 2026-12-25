@@ -21,7 +21,10 @@ PALETTE = [list(color) for color in COLORS.values()]
 SWITCH_TIMEOUT = 3.0
 SETTLE_AFTER_SWITCH = 0.6
 MIB = 1 << 20
-LOG_VERBS = {"Added request": "accepted", "Delivering": "delivered"}
+NOTIFICATION_TIMEOUT = 10
+# The first two come within a millisecond of each other. Chrome causes only "Added", which macOS drops from the log after some minutes.
+LOG_VERBS = {"Adding new request, remove notifications similar to:": "accepted", "Added request": "accepted", "Delivering": "delivered"}
+TICK_MS = 125 / 3 / 1e6  # mach time on Apple Silicon
 
 
 class Recorder:
@@ -53,7 +56,8 @@ class Run:
         self.load = Load()
         self.display = probe.call("display")
         self.region = None
-        # Keys sent the "system" way reset the idle timer too, so remember when that was.
+        self.placed = None
+        # Keys sent the "system" way reset the idle timer too, so remember when that was. Those sent to a pid do not.
         self.last_input = time.monotonic() - probe.call("session")["user_idle_s"]
 
     def check_session(self):
@@ -126,10 +130,10 @@ class Run:
         return {p["pid"] for p in self.app.members()}
 
     def window_rect(self):
-        return windows.main_window(self.probe.call("windows"), self.pids())["rect"]
+        return windows.main_window(self.probe.call("windows"), self.pids(), self.placed)["rect"]
 
     def check_view(self):
-        windows.check_view(self.probe.call("windows"), self.pids())
+        windows.check_view(self.probe.call("windows"), self.pids(), self.placed)
 
     def body_rect(self, window):
         top, left, right, bottom = self.target.body
@@ -146,12 +150,14 @@ class Run:
 
     def watch_window(self):
         self.probe.call("unwatch")
+        self.placed = None
         if self.target.window:
             self.probe.call("place", pid=self.app.main["pid"], rect=self.target.window)
             time.sleep(0.5)
         x, y, width, height = found = self.window_rect()
         if self.target.window and any(abs(a - b) > 2 for a, b in zip(found, self.target.window)):
             raise Failed(f"the window is {found}, not {self.target.window}")
+        self.placed = found
         width, height = min(width, self.display["width"] - x), min(height, self.display["height"] - y)
         self.watch([x, y, width, height], 600)
         time.sleep(0.3)
@@ -159,7 +165,8 @@ class Run:
     def press(self, index):
         receiver = {"pid": self.app.main["pid"]} if self.target.key_delivery == "pid" else {}
         posted = self.probe.call("key", key=self.target.keys[index], **receiver)
-        self.last_input = time.monotonic()
+        if not receiver:
+            self.last_input = time.monotonic()
         return posted
 
     # Switching
@@ -299,39 +306,41 @@ class Run:
     # Notifications
 
     def notifications(self, count):
-        """One message at a time, so each notification has one possible cause."""
+        """One message at a time. The next waits until macOS delivered the last, so each notification has one possible cause."""
         if not self.mock:
             raise Failed("notifications need the mock services")
-        begin = datetime.now()
-        sent = []
+        latencies, missing, repeated = [], 0, 0
         for number in range(count):
-            self.check_session()
             self.check_view()
             name = self.target.services[number % len(self.target.services)]
             message = self.mock.request(f"/api/send?service={name}")["sent"][0]
-            sent.append(message)
-            time.sleep(1)
-        time.sleep(2)
-        self.check_view()
-        log = system_notifications(self.target.bundle_id, self.mock.port, begin)
-        events = self.events("notification")
-        latencies, missing, repeated = [], 0, 0
-        for number, message in enumerate(sent):
-            until = sent[number + 1]["t"] if number + 1 < count else float("inf")
-            accepted, delivered = ([t for t in log[kind] if message["t"] <= t < until] for kind in ("accepted", "delivered"))
-            by_app = [e["t"] for e in events if e["service"] == message["service"] and e["tag"] == str(message["id"])]
-            sample = {"service": message["service"], "id": message["id"], "value": elapsed_ms(message, accepted),
-                      "delivered_ms": elapsed_ms(message, delivered), "app_ms": elapsed_ms(message, by_app), "pages": len(message["clients"])}
-            repeated += len(delivered) > 1
-            if accepted and delivered:
+            times = self.wait_for_notification(message)
+            by_app = [e["t"] for e in self.events("notification") if e["service"] == name and e["tag"] == str(message["id"])]
+            sample = {"service": name, "id": message["id"], "value": elapsed_ms(message, times["accepted"]),
+                      "delivered_ms": elapsed_ms(message, times["delivered"]), "app_ms": elapsed_ms(message, by_app), "pages": len(message["clients"])}
+            repeated += len(times["delivered"]) > 1
+            if times["accepted"] and times["delivered"]:
                 latencies.append(sample["value"])
                 self.recorder.quietly("notification_sample", **sample)
             else:
                 missing += 1
-                self.recorder.write("notification_sample", **sample, error="macOS delivered no notification")
+                self.recorder.write("notification_sample", **sample, error=f"macOS logged no delivery within {NOTIFICATION_TIMEOUT} s")
+        self.check_view()
         self.recorder.write("notification_ms", p50=percentile(latencies, 50, missing), p95=percentile(latencies, 95, missing),
                             n=count, failures=missing, repeated=repeated)
         self.mock.request("/api/reset?service=all")
+
+    def wait_for_notification(self, message):
+        """The times at which macOS accepted and delivered it. One that belongs to an earlier message came before the page got this one."""
+        deadline = time.monotonic() + NOTIFICATION_TIMEOUT
+        while True:
+            self.check_session()
+            time.sleep(0.5)
+            received = [r["page_t"] for r in self.mock.rows("received") if (r["service"], r["id"]) == (message["service"], message["id"])]
+            log = system_notifications(self.target.bundle_id, self.mock.port, message["t"]) if received else {"accepted": [], "delivered": []}
+            times = {kind: [t for t in found if t >= received[0]] for kind, found in log.items()}
+            if times["delivered"] or time.monotonic() > deadline:
+                return times
 
 
 def elapsed_ms(message, times):
@@ -349,7 +358,7 @@ def footprint_tool(pids):
     return {"sum_mib": round(sum(single) / MIB, 1), "together_mib": round(together / MIB, 1)}
 
 
-def system_notifications(bundle_id, port, begin):
+def system_notifications(bundle_id, port, since):
     """Unix milliseconds at which macOS accepted and delivered this app's notifications, from usernoted's log.
 
     Chromium puts the page's origin in the request, which tells a test copy of Chrome from the owner's.
@@ -357,12 +366,18 @@ def system_notifications(bundle_id, port, begin):
     records = " OR ".join(f'eventMessage BEGINSWITH "{verb} <NotificationRecord app:\\"{bundle_id}\\""' for verb in LOG_VERBS)
     predicate = (f'process == "usernoted" AND ({records}) AND '
                  f'(NOT eventMessage CONTAINS "#http" OR eventMessage CONTAINS ".localhost:{port}")')
-    text = subprocess.run(["/usr/bin/log", "show", "--info", "--start", begin.strftime("%Y-%m-%d %H:%M:%S"), "--style", "ndjson",
-                           "--predicate", predicate], capture_output=True, text=True, check=True).stdout
+    begin = datetime.fromtimestamp(since / 1000 - 1).strftime("%Y-%m-%d %H:%M:%S")
+    text = subprocess.run(["/usr/bin/log", "show", "--info", "--start", begin, "--style", "ndjson", "--predicate", predicate],
+                          capture_output=True, text=True, check=True).stdout
+    return notification_times(text, time.time() * 1000 - time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) / 1e6)
+
+
+def notification_times(text, boot):
+    """`boot` is the Unix time in ms at tick zero. The log prints a clock that drifts from the system's by 10 ms and more; its ticks do not."""
     found = {kind: [] for kind in LOG_VERBS.values()}
     for row in (json.loads(line) for line in text.splitlines() if '"eventMessage"' in line):
         kind = next(kind for verb, kind in LOG_VERBS.items() if row["eventMessage"].startswith(verb))
-        found[kind].append(datetime.strptime(row["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp() * 1000)
+        found[kind].append(boot + row["machTimestamp"] * TICK_MS)
     return {kind: sorted(times) for kind, times in found.items()}
 
 

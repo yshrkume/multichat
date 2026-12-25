@@ -12,6 +12,8 @@ import unittest
 import urllib.error
 import urllib.request
 
+from benchlib.mock import Mock, MockFailed
+
 BENCH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -176,6 +178,13 @@ class ServeTest(unittest.TestCase):
                              capture_output=True, text=True, timeout=10)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("cannot listen", run.stderr)
+
+    def test_a_run_never_uses_the_server_of_someone_else(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(MockFailed, "cannot listen"), Mock(self.port, os.path.join(folder, "log")):
+                pass
+            with Mock(free_port(), os.path.join(folder, "log")) as mock:
+                self.assertEqual(set(mock.state()), {"s1", "s2", "s3", "s4", "s5"})
 
 
 if __name__ == "__main__":

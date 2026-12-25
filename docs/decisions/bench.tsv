@@ -14,3 +14,9 @@ ts	phase	decision	why	evidence	result
 2026-12-25T05:56:35Z	load	測り直しても1つの回でも noisy が残ったら、その対象の数値を全部出さない	残った回だけを捨てると、回数の足りない中央値が普通の値に見える	bench/benchlib/report.py の unresolved	表に「負荷が高く測れない」と出る
 2026-12-25T05:56:35Z	selftest	自己試験を disturbed、faults、broken の3つに分け、それぞれを1回の measure に収めた	画面を使える時間が限られ、1回 10 分以内の決まりがある	bench/selftest	broken は 13:02〜13:22 の記録で 9 件とも合格
 2026-12-25T05:56:35Z	prepare	test/baseline の prepare（起動前に毎回動かすコマンド）を取り込んだ	Ferdium は設定を sqlite などに持ち、これがないと2回目から同じ状態で始められない	63f7847	bench/tests に合格
+2026-12-25T06:15:53Z	load	WindowServer と計測の道具自身を特別扱いしない	31 回の計測で、10 秒平均の最大が WindowServer 28%、道具 21% だった。50% を超えたら、ほかの描画が割り込んでいる	evidence/raw/bench/final/records.jsonl の load	重い画面のアプリで WindowServer が原因になったら、表に名前が出るので決め直す
+2026-12-25T06:15:53Z	notification	通知の時刻を、ログに表示される時刻ではなく machTimestamp から計算する	表示の時刻はシステムの時計より約 13ms 遅れ、ずれは時間とともに変わる。受付が送信より前に見えて取り違えた	logger で5回比べた。表示は -13ms、machTimestamp は CLOCK_MONOTONIC_RAW と一致。evidence/raw/bench/final/notifications-recomputed.txt	読み直すと全部の通知が1通ずつ対応し、300ms の遅れは +298〜305ms になった
+2026-12-25T06:15:53Z	notification	1通が配送されるか 10 秒たつまで、次のメッセージを送らない	1秒を超えて遅れた通知が、次のメッセージの短い遅れに化ける	PR #7 の自動レビュー、bench/benchlib/measure.py の wait_for_notification	検査に合格。画面での確認は未実施
+2026-12-25T06:15:53Z	review	待機時 CPU が 41.7 倍になるという指摘は退けた	Apple Silicon の ri_user_time は mach の tick で、変換しないと 1/41.7 になる	1コアを使うプロセスで道具 3.003 秒、ps 3.01 秒。bench/tests/test_probe.py に検査を追加	変更なし
+2026-12-25T06:15:53Z	cleanup	起動の確認に失敗したとき、コマンドラインにデータフォルダを持つ写しだけを終了させる	同じ実行ファイルを持ち主が同時に起動した場合に、持ち主のアプリを止めないため	bench/benchlib/target.py の quit、bench/tests/test_logic.py	環境変数だけでデータフォルダを渡す対象は残る。README に書いた
+2026-12-25T06:15:53Z	testservice	テストサービスの起動は、応答ではなく自分のログの行で確かめる	同じ番号をほかのサーバーが使っていると、相手につながったまま測ってしまう	bench/benchlib/mock.py、bench/tests/test_serve.py	検査に合格

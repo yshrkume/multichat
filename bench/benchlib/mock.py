@@ -3,7 +3,6 @@ import os
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 
 from .errors import Failed
@@ -29,11 +28,10 @@ class Mock:
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise MockFailed(self.process.stderr.read().strip())
-            try:
-                self.state()
+            # Its own log, because another server on this port would answer a request.
+            if os.path.exists(self.log) and any(row["pid"] == self.process.pid for row in self.rows("listening")):
                 return self
-            except urllib.error.URLError:
-                time.sleep(0.05)
+            time.sleep(0.05)
         self.process.kill()
         raise MockFailed("the mock services did not start")
 
