@@ -22,3 +22,5 @@ ts	phase	decision	why	evidence	result
 2026-12-25T04:43:52Z	policy	Chrome の suspended は、理由を URGENT にして裏のタブを破棄する	通知を許可したタブは PROACTIVE と SUGGESTED では1つも破棄されず、URGENT と EXTERNAL では4つとも破棄された	画面なしの Chrome 159 での試験 byxv4i7k4（通知を許可しない場合は4つの理由とも4つ破棄）	画面のある起動での確認はこれから
 2026-12-25T04:43:52Z	policy	Ferdium の suspended と throttled が設計どおり動くことを確かめた	条件の名前と実際の動きが合っていないと、比較の表が誤る	evidence/raw/baseline/exp4b.txt	suspended は先頭だけが接続を保つ。throttled は間隔を10秒と30秒に縮めて、5つ、1つ、5つと変わった。5分のままでは未確認
 2026-12-25T04:43:52Z	bench	bench の道具で 7.1.2、7.2.3、Chrome の active を1回ずつ測れた	全対象が測れることが合格条件	evidence/raw/baseline/bench-active（切替10回、待機20秒、通知5回）	4項目とも失敗0。回数が少ないので、値は比較に使わない
+2026-12-25T05:04:33Z	policy	Chrome の suspended が画面のある起動でも動くことを確かめた	前の行の未確認を埋める	evidence/raw/baseline/exp4c.txt	先頭のタブだけが接続を保ち、35秒後も同じ
+2026-12-25T05:04:33Z	login	ログインは 7.1.2 で行い、7.2.3 へ写す。逆向きは使わない	7.2.3 から 7.1.2 へ写すと IndexedDB が消えた。古い Chromium が新しい形式を読めないためと推測	evidence/raw/baseline/exp3.txt	7.1.2 から 7.2.3 は期限つき Cookie、localStorage、IndexedDB が残った。実サービスのログインでは未確認

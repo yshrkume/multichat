@@ -59,6 +59,41 @@ Ferdium は3つの方法で止める。設定の `automaticUpdates: false`（レ
 起動のたびに版を照合し、違えば止まる。`target start` は `~/multichat-lab/<名前>/launches.jsonl` に、`bench/bench` は `records.jsonl` に版を残す。
 Chrome は持ち主と同じ `/Applications/Google Chrome.app` を使うので、版は持ち主の更新に従う。比べる計測の前後で版が同じことを記録で確かめる。
 
+## ログインを1回で済ませる
+
+7.1.2 でログインし、終了してから 7.2.3 へ写す。逆向きは使わない。
+
+```sh
+bench/targets/target copy-login ferdium-7.1.2 ferdium-7.2.3 --services real
+```
+
+どちらの版も Cookie を暗号化せず、サービスごとの保存場所の名前も両版で揃えてあるので、フォルダを写すだけで読める。写す前の中身は `Partitions.previous` に残る。
+ログインの要らないテスト用の値で確かめた結果は次のとおり。
+
+| 写す向き | 期限つきの Cookie | localStorage | IndexedDB |
+|---|---|---|---|
+| 7.1.2 → 7.2.3 | 残る | 残る | 残る |
+| 7.2.3 → 7.1.2 | 残る | 残る | **消える** |
+
+期限のない Cookie は、同じ版で起動し直しただけでも消える。実サービスのログインが写した先でも続くかと、サービスの側が2つの写しを別の端末とみなすかは確かめていない。
+Chrome へは写せないので、Chrome では別にログインする。
+
+## 実サービスの構成
+
+`--services real` で Slack、Gmail、Chatwork、Discord、Messenger を並べる。データはテスト用と別のフォルダに入る。
+
+| レシピ | 7.1.2 | 7.2.3 |
+|---|---|---|
+| slack | 1.6.2 | 1.6.2 |
+| gmail | 1.6.3 | 1.6.4 |
+| chatwork | 1.3.1 | 1.3.1 |
+| discord | 1.8.5 | 1.8.6 |
+| messenger | 1.8.6 | 1.8.6 |
+| franz-custom-website（テスト用） | 1.5.1 | 1.5.1 |
+
+アプリに同梱された標準のレシピで、起動のたびに `launches.jsonl` に版が残る。UA を書き換えるのは discord（Discord のアプリを名乗る）と messenger（`Ferdium` と `Electron` を除く）。
+Slack は持ち主のワークスペース名が要る。今は仮に `app` としている（`target` の `SERVICES`）。
+
 ## Chrome の注意
 
 - クラッシュ報告は `--user-data-dir` を付けても持ち主の既定のプロファイルに書かれる。`BREAKPAD_DUMP_LOCATION` で専用のデータに移す。
