@@ -53,6 +53,11 @@ Ferdium には「遅くするだけ」の設定がない。`throttled` は休止
 `bench/bench` の1回は最初の休止より先に終わり、`active` と同じ値になるので、設定を置いていない。`target start ferdium-7.1.2 --policy throttled` で起動し、`bench/bench memory <PID>` を時間をおいて何度か読む。
 Chrome の `suspended` は起動後の操作とデバッグ用のポートが要るので、`bench/bench` の設定はない。`target start chrome --policy suspended` のあと `bench/bench memory <PID>` で読む。
 
+`suspended` の値の読み方:
+
+- 休止中のサービスはページがないので、通知は届かない。計測では5通のうち、先頭のサービスの1通だけが届いた。
+- 切替は短い間隔で続くため、Ferdium では休止に入る前のページを測っていることが多い。**読み直しにかかる時間ではない。**
+
 ## 自動更新
 
 Ferdium は3つの方法で止める。設定の `automaticUpdates: false`（レシピの更新も止まる）、`app-update.yml` の削除、公式と違う署名。
