@@ -4,9 +4,9 @@
   bench/selftest [PART...] [--port N]       run the parts, all by default, each in one turn of the measure lock
   bench/selftest [PART...] --check DIR      judge the records of an earlier run again
 
-  disturbed   something gets in the way: a dialog, another app, a busy process. No number may come out.
   faults      faults of known size: the numbers must move by that much.
   broken      apps that ignore the keys, die, stop their hidden pages, or are measured without the band.
+  disturbed   something gets in the way: a dialog, another app, a busy process, a person. No number may come out.
 """
 import argparse
 import json
@@ -44,6 +44,7 @@ DISTURBED = {
     "behind": (OTHER_APP, "switch_ms", "idle_cpu_percent"),
     "noisy": (["cpu"], None, None),
     "noisy-once": (["cpu"], None, "load"),
+    "touched": (["input"], "switch_ms", None),
 }
 SINGLE = ("startup_ms", "memory_mib", "idle_cpu_percent")
 # Plain app, faulty app, metric, expected change, allowed error.
@@ -92,8 +93,8 @@ class Session:
         return os.path.exists(self.records) and any(r["target"] == target and r["metric"] == metric for r in report.load(self.records))
 
 
-def finish(process):
-    if process.wait():
+def finish(process, expected=0):
+    if process.wait() != expected:
         sys.exit(f"selftest: bench exited with {process.returncode}")
 
 
@@ -114,19 +115,21 @@ def run_disturbed(session):
         tool = os.path.join(os.path.dirname(os.path.expanduser(json.load(file)["app"])), "disturb")
     for name, (action, begin, end) in DISTURBED.items():
         name = f"minwk-{name}"
-        target = session.target("minwk", name, {})
+        targets = [session.target("minwk", name, {})]
+        if action == ["input"]:
+            targets.append(session.target("minwk", f"{name}-next", {}))
         disturbance = subprocess.Popen([tool, *action]) if begin is None else None
         try:
             time.sleep(1)
             short = {"switches": 0, "notifications": 0} if action == ["cpu"] else {"switches": 8, "notifications": 3, "retries": 0}
-            run = session.compare([target], **short)
+            run = session.compare(targets, **short)
             while run.poll() is None:
                 if disturbance is None and session.seen(name, begin):
                     disturbance = subprocess.Popen([tool, *action])
                 if end and disturbance and disturbance.poll() is None and session.seen(name, end):
                     disturbance.terminate()
                 time.sleep(0.05)
-            finish(run)
+            finish(run, expected=3 if action == ["input"] else 0)
         finally:
             if disturbance:
                 disturbance.kill()
@@ -206,6 +209,9 @@ def judge_disturbed(records, verdict):
             f"a dialog that opens during the switches: {good} of {len(samples)} switches and no later step have a number")
     verdict(measured("behind", "switch_ms", "memory_mib", "notification_ms") and refused("behind", "idle_cpu_percent"),
             "another app that comes to the front while idle: only the idle CPU has no number")
+    verdict(measured("touched", "startup_ms", "switch_ms") and refused("touched", *later, reason="someone used the keyboard or mouse")
+            and refused("touched-next", "startup_ms", "switch_ms", *later, reason="not started"),
+            "someone touches the mouse: the run stops, and the next app is not launched")
     noisy = report.noisy_runs(records)
     for name, runs in (("noisy", 2), ("noisy-once", 1)):
         found = [sorted({p["name"] for p in processes}) for (target, _, _), processes in noisy.items() if target == f"minwk-{name}"]
@@ -214,7 +220,8 @@ def judge_disturbed(records, verdict):
                 f"a busy process, {name}: {len(found)} runs left out because of {found}, {'no numbers' if hopeless else 'the repeat counts'}")
 
 
-PARTS = {"disturbed": (run_disturbed, judge_disturbed), "faults": (run_faults, judge_faults), "broken": (run_broken, judge_broken)}
+# "disturbed" ends with an input event, so it comes last when several parts share one turn of the lock.
+PARTS = {"faults": (run_faults, judge_faults), "broken": (run_broken, judge_broken), "disturbed": (run_disturbed, judge_disturbed)}
 
 
 def main():
@@ -224,8 +231,8 @@ def main():
     parser.add_argument("--out", default=os.path.join(os.path.dirname(BENCH), "evidence", "raw", "bench", time.strftime("selftest-%Y%m%d-%H%M%S")))
     parser.add_argument("--check", metavar="DIR")
     options = parser.parse_args()
-    parts = options.parts or list(PARTS)
-    if unknown := set(parts) - set(PARTS):
+    parts = [part for part in PARTS if part in (options.parts or PARTS)]
+    if unknown := set(options.parts) - set(PARTS):
         parser.error(f"unknown part {', '.join(sorted(unknown))}")
 
     if not options.check and os.environ.get("MULTICHAT_LOCK") != "measure":

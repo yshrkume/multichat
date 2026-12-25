@@ -367,7 +367,10 @@ def system_notifications(bundle_id, port, begin):
 
 
 def measure(probe, target, recorder, mock, options):
-    """The whole sequence. A step that fails leaves a reason, and the app is stopped whatever happens."""
+    """The whole sequence. A step that fails leaves a reason, and the app is stopped whatever happens.
+
+    Returns whether the next app may be launched: not when someone has come back to the Mac.
+    """
     run = Run(probe, target, recorder, mock)
     steps = {
         "switch_ms": lambda: run.switches(options.switches),
@@ -406,6 +409,7 @@ def measure(probe, target, recorder, mock, options):
     except Failed as error:
         for name in pending:
             recorder.write(name, error=str(error))
+        return not isinstance(error, UserActive)
     finally:
         with contextlib.suppress(Failed):
             probe.call("unwatch")
@@ -416,6 +420,7 @@ def measure(probe, target, recorder, mock, options):
         # After quit, which finds the processes of an app that failed before its first step.
         busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
         recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], load=os.getloadavg())
+    return True
 
 
 def wanted(options):

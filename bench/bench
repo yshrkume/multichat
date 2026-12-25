@@ -27,6 +27,7 @@ from benchlib.services import PORT
 from benchlib.target import App, Target
 
 REPO = os.path.dirname(BENCH)
+USER_IS_BACK = 3  # exit status
 SETTINGS = ("switches", "idle", "settle", "notifications", "port", "query")
 
 
@@ -49,17 +50,23 @@ def run(options):
     under_measure_lock()
     build()
     out = options.out or new_folder()
+    undisturbed = True
     for target in targets:
         recorder = Recorder(os.path.join(out, "records.jsonl"), target=target.name, round=options.round, attempt=options.attempt)
         describe(target, recorder)
+        if not undisturbed:
+            for name in wanted(options):
+                recorder.write(name, error="not started, because someone is using the Mac")
+            continue
         log = os.path.join(out, f"serve-{target.name}-{options.round}-{options.attempt}.jsonl")
         try:
             mock = Mock(options.port, log) if target.mock else nullcontext()
             with Probe() as probe, mock as services:
-                measure(probe, target, recorder, services, options)
+                undisturbed = measure(probe, target, recorder, services, options)
         except MockFailed as error:
             for name in wanted(options):
                 recorder.write(name, error=str(error))
+    sys.exit(0 if undisturbed else USER_IS_BACK)
 
 
 def compare(options):
@@ -77,8 +84,11 @@ def compare(options):
         for number, order in rounds.items():
             for start in range(0, len(order), together):
                 batch = order[start:start + together]
-                subprocess.run([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number),
-                                "--attempt", str(attempt), *passed], check=True)
+                status = subprocess.run([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number),
+                                         "--attempt", str(attempt), *passed]).returncode
+                # The next batch waits for the user to leave when it takes the lock, unless the lock is held already.
+                if status and (status != USER_IS_BACK or os.environ.get("MULTICHAT_LOCK")):
+                    sys.exit(status)
         noisy = report.noisy_runs(report.load(records))
         rounds = {number: [path for path in order if (names[path], number, attempt) in noisy] for number, order in rounds.items()}
     print(out)
