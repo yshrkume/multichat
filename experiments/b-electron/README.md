@@ -63,7 +63,7 @@ install -m 700 experiments/b-electron/real-open ~/multichat-lab/b/real/open
 ```
 
 - データは `~/multichat-lab/b/gmail/data` を使う。Gmail はログイン済みのまま開き、ほかの4つのログインも同じフォルダに残る。扱いは Gmail の入口と同じ。
-- `--status` の「裏」は、別のサービスを見ているあいだに届いた分。題名と、ページが出すバッジの数を分けて出す。Gmail の題名が「読めていない」なら、題名の形が想定と違う。
+- `--status` の「裏」は、別のサービスを見ているあいだに届いた分。題名と、ページが出すバッジの数を分けて出す。「読めていない」と出たら、題名の形が想定と違う。
 - 2つの入口は同時に開けない。`gmail/open` の窓が開いていると、`real/open` は閉じ方を示して止まる。
 - Slack のワークスペース名は `~/multichat-lab/services.json` の `slackTeam` から読む。
 - サービスごとの決まりは `app/services.js` にまとめた。

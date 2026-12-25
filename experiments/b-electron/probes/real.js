@@ -59,26 +59,34 @@ exports.main = async (ctx) => {
   external.length = 0
   await js(slack, `window.open('https://example.com/new'); window.open('http://go.${new URL(slack.origin).host}/url'); 1`)
   await js(slack, `(() => { const w = window.open('about:blank'); w.location.href = 'https://example.com/blank' })()`)
-  await js(slack, `location.href = 'https://example.com/same'; 1`)
-  await sleep(1500)
+  const relay = `http://go.${new URL(slack.origin).host}`
+  for (const url of ['https://example.com/same', `${relay}/same`, '/redirect?to=https://example.com/redirect', `/redirect?to=${relay}/redirect`]) {
+    await js(slack, `location.href = '${url}'; 1`)
+    await sleep(700)
+  }
+  await sleep(1000)
   out.links = { external: [...external], windows: popups(), stayed: at(slack) === `${slack.origin}/client/T1` }
+  await js(slack, `location.href = '${signin}'; 1`) // ログアウトで移る場所は通す
+  await until(() => at(slack) === signin)
+  out.links.signedOut = external.length === out.links.external.length
+  await go(slack, `${slack.origin}/client/T1`)
 
   // 5. 裏にあるサービスの未読。題名の形ごとに、読んだ数と印を見る。
   const titles = async (s, list) => {
     const seen = []
-    for (const [title, wait = 300] of list) {
+    for (const title of list) {
       await js(s, `document.title = ${JSON.stringify(title)}; 1`)
-      await sleep(wait)
+      await sleep(300)
       seen.push([title, s.unread.title?.count ?? null, s.unread.title?.mark ?? null])
     }
     return seen
   }
   out.unread = {
-    gmail: await titles(gmail, [['Inbox (1,234) - a@example.com - Gmail'], ['受信トレイ (3) - a@example.com - Gmail'], ['(9) 件名 - a@example.com - Gmail', 3500], ['受信トレイ - a@example.com - Gmail', 3500]]),
-    discord: await titles(discord, [['(2) Discord | #general'], ['• Discord | #general'], ['Discord', 3500]]),
-    chatwork: await titles(chatwork, [['[5] Chatwork'], ['(6) Chatwork']]),
-    slack: await titles(slack, [['* general (Channel) - Team 24 - Slack'], ['general (Channel) - Team 24 - 2 new items - Slack']]),
-    messenger: await titles(messenger, [['(1) Messenger'], ['A さんからメッセージ', 1000], ['(1) Messenger', 1000]])
+    gmail: await titles(gmail, ['Inbox (1,234) - a@example.com - Gmail', '受信トレイ (3) - a@example.com - Gmail', '(9) 件名 - a@example.com - Gmail', '受信トレイ - a@example.com - Gmail']),
+    discord: await titles(discord, ['(2) Discord | #general', '• Discord | #general', 'Discord', '別の形の題名']),
+    chatwork: await titles(chatwork, ['[5] Chatwork', '(6) Chatwork']),
+    slack: await titles(slack, ['* general (Channel) - Team 24 - Slack', 'general (Channel) - Team 24 - 2 new items - Slack']),
+    messenger: await titles(messenger, ['(1) Messenger', 'A さんからメッセージ'])
   }
   out.title.unread = win.getTitle()
   await js(messenger, 'navigator.setAppBadge(4)')

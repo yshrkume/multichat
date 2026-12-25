@@ -64,10 +64,6 @@ if (run) setTimeout(() => { log('probe-timeout'); app.exit(4) }, (config.timeout
 run?.before?.(ctx)
 
 const originOf = (url) => { try { return new URL(url).origin } catch { return url } }
-const sameSite = (a, b) => {
-  const site = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.') } catch { return u } }
-  return site(a) === site(b)
-}
 
 // 本体の場所を離れているのはログインの途中。会社の認証画面など別ドメインの窓も、同じ保存領域で開く。
 // 開いた窓の URL では決めない。窓が外のサイトに残ると、ログインが終わっても続いて見えるため。
@@ -114,7 +110,8 @@ function wire(svc, wc) {
     event.preventDefault()
     if (!input.isAutoRepeat) switchTo(Number(input.key) - 1)
   })
-  const inside = (url) => url === 'about:blank' || originOf(url) === svc.origin || Boolean(svc.inside && new RegExp(svc.inside).test(url))
+  const matches = (pattern, url) => Boolean(pattern) && new RegExp(pattern).test(url)
+  const inside = (url) => url === 'about:blank' || originOf(url) === svc.origin || matches(svc.inside, url)
   wc.setWindowOpenHandler(({ url }) => {
     if (main && signingIn(svc) && originOf(url) === svc.origin) {
       wc.loadURL(url).catch(() => {}) // ログインの終わりに本体を別の窓で開かれると、元の画面がログインの途中のまま残る
@@ -126,14 +123,16 @@ function wire(svc, wc) {
     leave(svc, url)
     return { action: 'deny' }
   })
-  wc.on('will-navigate', (event) => {
+  // 同じサイトの別の場所にはリンクの中継もあるので、サイトが同じだけでは通さない。
+  const keep = (event) => {
     const { url } = event
-    // 本体の画面は、ログアウトで同じサイトの別の場所へ移ることがある。
-    if (signingIn(svc) || (main ? sameSite(url, svc.origin) : inside(url))) return
+    if (signingIn(svc) || inside(url) || (main && matches(svc.login, url))) return
     event.preventDefault()
     leave(svc, url)
     if (!main && ['', 'about:blank'].includes(wc.getURL())) wc.close() // 空の窓を開いてから外のリンクへ移すページがある
-  })
+  }
+  wc.on('will-navigate', keep)
+  wc.on('will-redirect', (event) => { if (event.isMainFrame && wc.mainFrame.url) keep(event) }) // 開いた直後の転送は、ログインへの案内なので通す
   wc.on('did-create-window', (child) => wire(svc, child.webContents))
 }
 
@@ -159,11 +158,7 @@ function open(svc) {
   wire(svc, wc)
   wc.on('page-title-updated', (_e, title) => {
     const next = signingIn(svc) ? svc.unread.title && { count: 0, mark: false } : svc.read(title)
-    if (!next) return
-    // 新着のとき、題名を「(1) …」と別の文とで交互に変えるページがある（推測）。消えたと見なすのは少し待ってから。
-    clearTimeout(svc.clearing)
-    if (next.count || next.mark) setUnread(svc, 'title', next)
-    else svc.clearing = setTimeout(setUnread, 3000, svc, 'title', next)
+    if (next) setUnread(svc, 'title', next)
   })
   wc.on('did-finish-load', () => {
     log('loaded', { service: svc.id })

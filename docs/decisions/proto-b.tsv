@@ -47,3 +47,5 @@ ts	phase	decision	why	evidence	result
 2026-12-25T08:45:33Z	real	既定の UA のまま持ち主に渡す	5つとも、既定の UA で断られなかった。Chatwork は「I'm not a robot」のチェックが既定の UA で6回とも、2語を外すと4回のうち1回付いた	~/multichat-lab/b/runs/real-sites*、real-chatwork-*、rehearsal*、sites*	チェックを通れるかは持ち主の試験で分かる
 2026-12-25T08:45:33Z	real	multichat-b-login の通知を、システム設定で許可した	許可を求めるバナーはすぐ消え、許可されるまで通知が目に見えない。許可してよいと言われた範囲（自分の bundle identifier）だけを変えた	~/multichat-lab/b/runs/allow/settings-after.png、banner.png	試験用の1件がバナーで出た
 2026-12-25T08:45:33Z	real	持ち主のデータで開くのは1回だけにし、Gmail の画面はぼかして残し、元の画像は消した	受信トレイには他人のメールが映る	~/multichat-lab/b/runs/real-first/gmail-blurred.png	入り直しなしで受信トレイが出た。未読の題名が読めたかは分からなかったので、0と読めたときも記録するように直した
+2026-12-25T09:25:56Z	real	本体の画面から移ってよいのは、本体の origin と、サービスごとに書いたログイン画面だけにした。転送の先も同じ決まりで見る	自動レビューの指摘。同じサイトなら通す作りでは、同じ窓で www.google.com/url や l.facebook.com へ移るリンクが、外部のページをアプリの中に開いてしまう	app/services.js の login、probes/real.js、~/multichat-lab/b/runs/real-pages	直した。中継と転送の4つの形がすべて既定のブラウザに渡った
+2026-12-25T09:25:56Z	real	サービス名も数も印もない題名は、未読が分からないとして前の数を残す	自動レビューの指摘。どの題名も0と読むと、題名の形が違うことに気づけない。新着のときに別の文と交互に変わる題名でも、数が消えなくなる	app/services.js の reader	直した。0に戻すのを3秒待つ処理は要らなくなったので消した
