@@ -167,7 +167,7 @@ function open(svc) {
     log('loaded', { service: svc.id })
     status.pages[svc.id] = wc.getOSProcessId()
     writeStatus()
-    if (svc !== current && !svc.settled) memory.hidden(svc)
+    if (svc !== current) svc.settled ? memory.touched(svc) : memory.hidden(svc)
     svc.settled = true
     svc.tries = 0
     if (svc.gone) { svc.gone = false; log('recovered', { service: svc.id }) }
@@ -232,7 +232,10 @@ function switchTo(index) {
 // Service Worker と registration.showNotification は Electron が捨てるので、ここで代わりに出す。
 // 手放した Notification は回収されるときに通知センターからも消えるので、持ち続ける。
 const live = new Map()
-const shown = (svc, tag, via) => log('notification', { service: svc.id, tag, via, count: ++svc.notified, hidden: svc !== current })
+const shown = (svc, tag, via) => {
+  log('notification', { service: svc.id, tag, via, count: ++svc.notified, hidden: svc !== current })
+  memory.touched(svc)
+}
 function onNotification(svc, type, data) {
   if (type === 'show') shown(svc, data.tag)
   else if (type === 'badge') setUnread(svc, 'badge', data)
