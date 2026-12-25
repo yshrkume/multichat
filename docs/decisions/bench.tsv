@@ -1,0 +1,3 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T02:04:55Z	start	計測の道具のスレッドを開始。テストサービスを先に push し、次に計測の道具を足す	他のスレッドがテストサービスを待っているため	session e90c191b	open
+2026-12-25T02:06:33Z	testservice	テストサービスは Python 標準ライブラリだけで書いた	CI の _ghrunner でも依存なしで動く。WebSocket の処理は小さく、リポジトリの道具も Python で揃っている	bench/serve、bench/tests/test_serve.py	テスト8件が合格。macOS 27.0.1 の WKWebView で描画、受信、題名の更新を確認
