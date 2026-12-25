@@ -8,6 +8,7 @@ from benchlib.errors import Failed
 from benchlib.load import peaks
 from benchlib.measure import notification_times
 from benchlib.membership import members
+from benchlib.session import Session, UserActive
 from benchlib.stats import percentile
 from benchlib.target import App
 
@@ -123,6 +124,13 @@ class ViewTest(unittest.TestCase):
     def test_a_floating_window_elsewhere_hides_nothing(self):
         windows.check_view([window(300, (0, 0, 144, 58), 101), window(100), window(200)], {100})
 
+    def test_the_place_for_a_window_that_opens_anywhere(self):
+        place = windows.always_covered({"width": 1920, "height": 1080})
+        self.assertEqual(place, [640, 280, 640, 520])
+        windows.check_clear([window(815, (0, 0, 144, 58), 101)], place)
+        with self.assertRaises(Failed):
+            windows.check_clear([window(300, (859, 217, 260, 318), 8)], place)
+
     def test_the_place_for_the_window_before_the_launch(self):
         windows.check_clear(self.SYSTEM, [0, 0, 1920, 1080])
         with self.assertRaisesRegex(Failed, r"UserNotificationCenter \(layer 8\)"):
@@ -140,6 +148,29 @@ class NotificationTest(unittest.TestCase):
         found = notification_times(text, boot=5000)
         self.assertEqual({kind: [round(t, 3) for t in times] for kind, times in found.items()},
                          {"accepted": [5999.999, 6000.0], "delivered": [6100.0]})
+
+
+class SessionTest(unittest.TestCase):
+    USABLE = {"gui": True, "accessibility": True, "screen_recording": True, "post_events": True, "locked": False, "display_asleep": False}
+
+    def probe(self, **state):
+        return types.SimpleNamespace(call=lambda _: {**self.USABLE, **state})
+
+    def test_input_since_the_start_stops_every_later_app(self):
+        session = Session(self.probe(user_idle_s=200))
+        session.check(self.probe(user_idle_s=200))
+        for idle in (0, 5, 60):
+            with self.assertRaises(UserActive):
+                session.check(self.probe(user_idle_s=idle))
+
+    def test_a_key_that_bench_sent_is_not_the_user(self):
+        session = Session(self.probe(user_idle_s=200))
+        session.sent_key()
+        session.check(self.probe(user_idle_s=0))
+
+    def test_a_locked_screen_is_no_place_to_measure(self):
+        with self.assertRaisesRegex(Failed, "locked"):
+            Session(self.probe(user_idle_s=200)).check(self.probe(user_idle_s=200, locked=True))
 
 
 class QuitTest(unittest.TestCase):
@@ -206,6 +237,10 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(self.line(rows, "合計"), "| 合計 footprint (MiB) | 負荷が高く測れない |")
         self.assertIn("負荷が高く測れない", self.line(rows, "切替 (ms) p95"))
         self.assertIn("2（mysqld 99%、node 60%）", self.line(rows, "負荷で外した回"))
+
+    def test_an_app_that_was_never_launched_still_gets_a_table(self):
+        rows = self.rows("run", {"load": [1.0, 1.0, 1.0], "app_version": "1", "macos": "27"}) + self.rows("startup_ms", {"error": "someone used the Mac"})
+        self.assertIn("値なし（失敗 1/1）", report.markdown(rows))
 
     def test_what_was_not_measured_says_so(self):
         self.assertIn("未検証", self.line(self.rows("memory_mib", {"value": 1.0}), "起動"))

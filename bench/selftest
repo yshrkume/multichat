@@ -139,8 +139,8 @@ def run_disturbed(session):
 def value(records, target, metric):
     rows = [r for r in records if r["target"] == target]
     if metric in SINGLE:
-        found = [r["value"] for r in rows if r["metric"] == metric and "error" not in r]
-        return statistics.median(found) if found else None
+        found = [r.get("value") for r in rows if r["metric"] == metric]
+        return statistics.median(found) if found and None not in found else None
     kind, percent = metric.split(" p")
     samples = [r for r in rows if r["metric"] == f"{kind}_sample"]
     good = [r["value"] for r in samples if "error" not in r]
@@ -210,7 +210,8 @@ def judge_disturbed(records, verdict):
     verdict(measured("behind", "switch_ms", "memory_mib", "notification_ms") and refused("behind", "idle_cpu_percent"),
             "another app that comes to the front while idle: only the idle CPU has no number")
     verdict(measured("touched", "startup_ms", "switch_ms") and refused("touched", *later, reason="someone used the keyboard or mouse")
-            and refused("touched-next", "startup_ms", "switch_ms", *later, reason="not started"),
+            and refused("touched-next", "startup_ms", "switch_ms", *later, reason="someone used the keyboard or mouse")
+            and not rows("touched-next", "pages"),
             "someone touches the mouse: the run stops, and the next app is not launched")
     noisy = report.noisy_runs(records)
     for name, runs in (("noisy", 2), ("noisy-once", 1)):

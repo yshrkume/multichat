@@ -12,11 +12,12 @@ from .membership import descendants, identity
 from .target import App
 
 
-def collect(probe, seconds, seen, members_of=None):
+def collect(probe, session, seconds, seen, members_of=None):
     """Every process seen during the wait, and those that the app counted."""
     counted, by_parent = {}, {}
     deadline = time.monotonic() + seconds
     while True:
+        session.check(probe)
         processes = probe.call("processes")
         for process in processes:
             if identity(process) not in seen:
@@ -38,10 +39,10 @@ def owner(process, processes):
     return next((os.path.basename(p["path"]) for p in processes if p["pid"] == process["responsible"]), "exited")
 
 
-def one_round(probe, target, mock, seconds, quit_seconds=10):
+def one_round(probe, target, mock, seconds, session, quit_seconds=10):
     before = {identity(p) for p in probe.call("processes")}
     seen = {}
-    collect(probe, seconds, seen)
+    collect(probe, session, seconds, seen)
     busy = [p for key, p in seen.items() if key not in before]
     busy_names, busy_owners = {p["path"] for p in busy}, {p["owner"] for p in busy}
 
@@ -50,7 +51,7 @@ def one_round(probe, target, mock, seconds, quit_seconds=10):
     app = App(probe, target)
     try:
         app.launch()
-        counted, by_parent = collect(probe, seconds / 2, seen, app)
+        counted, by_parent = collect(probe, session, seconds / 2, seen, app)
         if mock:
             pages = {name: len(state["clients"]) for name, state in mock.state().items()}
             if set(pages.values()) != {1}:
@@ -58,7 +59,7 @@ def one_round(probe, target, mock, seconds, quit_seconds=10):
             mock.request("/api/send?service=all")
         for key in target.keys:
             probe.call("key", key=key, pid=app.main["pid"])
-        more, more_by_parent = collect(probe, seconds / 2, seen, app)
+        more, more_by_parent = collect(probe, session, seconds / 2, seen, app)
         counted.update(more)
         by_parent.update(more_by_parent)
         running = probe.call("processes")

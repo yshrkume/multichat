@@ -52,6 +52,8 @@ class Target:
         self.config = fields["config"]
         self.config_path = os.path.join(self.data, "bench-config.json")
         self.args = self.fill_all(fields["args"])
+        if any("{config}" in text for text in fields["prepare"]):
+            raise SystemExit(f"{path}: prepare runs before {{config}} is written")
         self.prepare = self.fill_all(fields["prepare"])
         self.env = {key: self.fill(value) for key, value in fields["env"].items()}
         if not any(self.data in text for text in [*self.args, *self.env.values()]):

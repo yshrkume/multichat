@@ -9,6 +9,12 @@ def overlap(a, b):
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
+def always_covered(display, width=1280, height=800):
+    """The part of the display that a window of the common size covers wherever it opens."""
+    x, y = display["width"] - width, display["height"] - height
+    return [x, y, display["width"] - 2 * x, display["height"] - 2 * y]
+
+
 def check_clear(windows, rect):
     """Nothing in `windows` may lie over `rect`."""
     for window in windows:

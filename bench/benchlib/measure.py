@@ -14,6 +14,7 @@ from .load import LIMIT, Load, peaks
 from .membership import descendants, identity
 from .probe import Probe, uptime_ns
 from .services import COLORS
+from .session import UserActive
 from .stats import percentile
 from .target import App
 
@@ -42,32 +43,21 @@ class Recorder:
         print(f"{self.common.get('target', '')} {metric} {json.dumps(shown, ensure_ascii=False)}", flush=True)
 
 
-class UserActive(Failed):
-    """Someone touched the keyboard or mouse. The run stops so that the app gets out of their way."""
-
-
 class Run:
-    def __init__(self, probe, target, recorder, mock):
+    def __init__(self, probe, target, recorder, mock, session):
         self.probe = probe
         self.target = target
         self.recorder = recorder
         self.mock = mock
+        self.session = session
         self.app = App(probe, target)
         self.load = Load()
         self.display = probe.call("display")
         self.region = None
         self.placed = None
-        # Keys sent the "system" way reset the idle timer too, so remember when that was. Those sent to a pid do not.
-        self.last_input = time.monotonic() - probe.call("session")["user_idle_s"]
 
     def check_session(self):
-        state = self.probe.call("session")
-        for name, bad in (("gui", False), ("accessibility", False), ("screen_recording", False), ("post_events", False),
-                          ("locked", True), ("display_asleep", True)):
-            if state[name] is bad:
-                raise Failed(f"session is not usable: {name}={state[name]}")
-        if time.monotonic() - state["user_idle_s"] > self.last_input + 0.1:
-            raise UserActive("someone used the keyboard or mouse")
+        self.session.check(self.probe)
         self.load.sample()
 
     def watch(self, region, keep):
@@ -85,7 +75,7 @@ class Run:
 
     def launch(self):
         """From `open` to the first frame that shows the first service."""
-        windows.check_clear([w for w in self.probe.call("windows") if w["layer"] > 0], self.target.window or self.whole_display())
+        windows.check_clear([w for w in self.probe.call("windows") if w["layer"] > 0], self.target.window or windows.always_covered(self.display))
         self.watch(self.whole_display(), 60 * self.target.startup_seconds)
         time.sleep(0.3)
         frames = self.probe.call("frames", since=0)["frames"]
@@ -112,6 +102,7 @@ class Run:
             return
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
+            self.check_session()
             state = self.mock.state()
             counts = {name: len(state[name]["clients"]) for name in self.target.services}
             if any(count > 1 for count in counts.values()):
@@ -166,7 +157,7 @@ class Run:
         receiver = {"pid": self.app.main["pid"]} if self.target.key_delivery == "pid" else {}
         posted = self.probe.call("key", key=self.target.keys[index], **receiver)
         if not receiver:
-            self.last_input = time.monotonic()
+            self.session.sent_key()
         return posted
 
     # Switching
@@ -381,12 +372,9 @@ def notification_times(text, boot):
     return {kind: sorted(times) for kind, times in found.items()}
 
 
-def measure(probe, target, recorder, mock, options):
-    """The whole sequence. A step that fails leaves a reason, and the app is stopped whatever happens.
-
-    Returns whether the next app may be launched: not when someone has come back to the Mac.
-    """
-    run = Run(probe, target, recorder, mock)
+def measure(probe, target, recorder, mock, options, session):
+    """The whole sequence. A step that fails leaves a reason, and the app is stopped whatever happens."""
+    run = Run(probe, target, recorder, mock, session)
     steps = {
         "switch_ms": lambda: run.switches(options.switches),
         "idle_cpu_percent": lambda: (run.pause(options.settle), run.idle_cpu(options.idle)),
@@ -424,7 +412,6 @@ def measure(probe, target, recorder, mock, options):
     except Failed as error:
         for name in pending:
             recorder.write(name, error=str(error))
-        return not isinstance(error, UserActive)
     finally:
         with contextlib.suppress(Failed):
             probe.call("unwatch")
@@ -435,7 +422,6 @@ def measure(probe, target, recorder, mock, options):
         # After quit, which finds the processes of an app that failed before its first step.
         busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
         recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], load=os.getloadavg())
-    return True
 
 
 def wanted(options):

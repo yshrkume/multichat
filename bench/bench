@@ -24,6 +24,7 @@ from benchlib.membership import members
 from benchlib.mock import Mock, MockFailed
 from benchlib.probe import BENCH, Probe, build
 from benchlib.services import PORT
+from benchlib.session import Session, UserActive
 from benchlib.target import App, Target
 
 REPO = os.path.dirname(BENCH)
@@ -50,23 +51,27 @@ def run(options):
     under_measure_lock()
     build()
     out = options.out or new_folder()
-    undisturbed = True
+    with Probe() as probe:
+        session = Session(probe)
     for target in targets:
         recorder = Recorder(os.path.join(out, "records.jsonl"), target=target.name, round=options.round, attempt=options.attempt)
         describe(target, recorder)
-        if not undisturbed:
-            for name in wanted(options):
-                recorder.write(name, error="not started, because someone is using the Mac")
-            continue
         log = os.path.join(out, f"serve-{target.name}-{options.round}-{options.attempt}.jsonl")
         try:
             mock = Mock(options.port, log) if target.mock else nullcontext()
             with Probe() as probe, mock as services:
-                undisturbed = measure(probe, target, recorder, services, options)
+                measure(probe, target, recorder, services, options, session)
         except MockFailed as error:
             for name in wanted(options):
                 recorder.write(name, error=str(error))
-    sys.exit(0 if undisturbed else USER_IS_BACK)
+    # The next run could be next in the same turn of the lock.
+    with Probe() as probe:
+        try:
+            session.check(probe)
+        except UserActive:
+            sys.exit(USER_IS_BACK)
+        except Failed:
+            pass  # A locked screen is the next run's failure to report.
 
 
 def compare(options):
@@ -119,13 +124,15 @@ def leakcheck(options):
     with Probe() as probe, Mock(options.port, os.path.join(out, "serve.jsonl")) as mock, \
             Mock(options.port + 1, os.path.join(out, "serve-beside.jsonl")) as other_mock:
         neighbour = App(probe, beside) if beside else None
+        session = Session(probe)
         try:
+            session.check(probe)
             if neighbour:
                 neighbour.launch()
                 time.sleep(5)
             always = None
             for number in range(options.rounds):
-                found = one_round(probe, target, mock, options.seconds)
+                found = one_round(probe, target, mock, options.seconds, session)
                 if neighbour:
                     found["neighbour"] = names(neighbour.members())
                     found["neighbour_pages"] = sum(len(s["clients"]) for s in other_mock.state().values())
