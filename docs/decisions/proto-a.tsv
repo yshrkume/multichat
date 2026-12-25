@@ -26,3 +26,8 @@ ts	phase	decision	why	evidence	result
 2026-12-25T05:57:42Z	gmail	通知の橋渡しを隔離した world に移し、サービス自身のホストだけで動かすようにした	window.webkit がページから見えると、Google のログイン判定に影響しうる。素の WKWebView と同じ条件で試すため	experiments/a-webkit/main.swift の open()、bridge.js	別ドメインでは window.webkit も差し替えた Notification もないことを確認
 2026-12-25T05:57:42Z	gmail	bundle identifier はほかの試作 A と同じにし、保存領域の識別子だけを分けた	あとで通知の確認に進むとき、持ち主がログインし直さずに済む	~/multichat-lab/a/gmail/data/stores.json	テスト用の識別子と重ならないことを確認
 2026-12-25T05:57:42Z	screen-share	選んだあとの映像と、終了時に選択画面を閉じる処理は確かめずに残した	親の指示で画面共有の確認を止めた	evidence/proto-a/findings.md	未検証
+2026-12-25T06:54:32Z	gmail	Gmail の関門は合格、ただし非対応の帯が出たと記録した	持ち主が既定の UA のままログインし、SIGKILL のあとも通常の終了のあともログインが残った。Gmail は This browser version is no longer supported. と表示した	2026-12-25 15:28 と 15:32 に親が画面で確認	合格。薦めない3つの理由は変わらない
+2026-12-25T06:54:32Z	background	窓が見えない間に選んだページも、見える小窓に置くようにした	レビューの指摘どおり、直す前は hidden になり、負荷の下で最大 6.6 秒遅れた	~/multichat-lab/a/raw/fix.txt	直した版は隠す、最小化、覆うのどれでも visible、遅れは 1 ms 未満
+2026-12-25T06:54:32Z	links	同じ窓のリンクと小窓の転送も外部に渡し、本体ページのスクリプトと転送による移動はアプリに残した	本体の転送はサインインの転送と区別できない。止めるとログインが壊れる	~/multichat-lab/a/raw/fix.txt、fix2.txt	テスト用のページで確認。実サービスでは未検証
+2026-12-25T06:54:32Z	screen-share	picker close は全ディスプレイを探し、2 秒続けて閉じていると確かめられなければ失敗を返すようにした	主ディスプレイだけを見て、見つからないと成功と返していた	experiments/a-webkit/picker.swift	判定は作った座標で確認。選択画面を実際に開く確認と、複数ディスプレイの実機は未検証
+2026-12-25T06:54:32Z	build	確認用のアプリの bundle identifier を proto-a.test に分けた	同じ識別子で動かすと、持ち主の Gmail のログインと同じ保存領域に触れる	experiments/a-webkit/build	gmail-setup だけが本物の識別子を渡す
