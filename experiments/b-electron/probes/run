@@ -1,0 +1,23 @@
+#!/bin/sh
+# 探針を1つ、試作アプリの中で動かす。画面を使うので measure の下で呼ぶ。
+#   scripts/machine-lock measure -- experiments/b-electron/probes/run <名前> [config に足す JSON]
+# 出力は ~/multichat-lab/b/runs/<名前>/。終わるとアプリもサーバーも止まる。
+set -eu
+name=$1
+extra=${2:-"{}"}
+here=$(cd "$(dirname "$0")" && pwd)
+lab=$HOME/multichat-lab/b
+app=${APP:-$lab/build/multichat-proto-b-darwin-arm64/multichat-proto-b.app}
+label=$(printf '%s' "$extra" | jq -r --arg name "$name" '.label // $name')
+dir=$lab/runs/$label
+port=47520
+mkdir -p "$dir"
+jq -n --arg dir "$dir" --arg probe "$here/$name.js" --argjson extra "$extra" --arg port "$port" '
+  {dataDir: "\($dir)/data", log: "\($dir)/events.jsonl", policy: "throttled", probe: $probe,
+   services: [{id: "s1"}, {id: "s2"}, {id: "s3"}] | map(. + {name: (.id | ascii_upcase), url: "http://\(.id).localhost:\($port)/"})} + $extra' >"$dir/config.json"
+node "$here/server.mjs" "$port" "$dir/server.jsonl" &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT INT TERM
+echo "== $label $(date +%H:%M:%S)" >&2
+open -n -W "$app" --args --config "$dir/config.json"
+tail -n 1 "$dir/events.jsonl" | cut -c 1-300

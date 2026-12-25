@@ -1,0 +1,25 @@
+'use strict'
+// 項目2。裏のサービスへ送り、通知がどこまで届くかを見る。
+const { js, loaded, sleep, get } = require('./lib')
+exports.main = async ({ services, config, log, electron: { Notification } }) => {
+  for (const s of services) await loaded(s)
+  const [, back, twin] = services
+  const host = new URL(back.url)
+  const name = host.hostname.split('.')[0]
+  const out = { permission: await js(back, 'Notification.permission'), supported: Notification.isSupported() }
+  const vapid = require('node:crypto').generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'jwk' })
+  const key = Buffer.concat([Buffer.from([4]), Buffer.from(vapid.x, 'base64url'), Buffer.from(vapid.y, 'base64url')]).toString('base64url')
+  out.push = await js(back, `navigator.serviceWorker.ready.then(r => r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: '${key}' })).then(s => 'subscribed ' + s.endpoint.slice(0, 40), e => String(e))`)
+  for (const via of ['page', 'registration', 'sw']) {
+    log('send', { via })
+    out[via] = await get(host.port, `/send?service=${name}&n=3&gap=1500&via=${via}`)
+    await sleep(3000)
+  }
+  // 同じ origin を別の保存領域で開いたとき、同じ tag の通知が互いを消さないか。
+  if (twin) {
+    for (const s of [services[0], twin]) await js(s, `new Notification('collision ${s.id}', { tag: 'same-tag', body: 'x' }); 1`)
+    await sleep(2000)
+  }
+  out.delivered = (await Notification.getHistory()).map((n) => ({ title: n.title, body: n.body, group: n.groupId }))
+  return out
+}

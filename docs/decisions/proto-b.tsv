@@ -1,0 +1,6 @@
+ts	phase	decision	why	evidence	result
+2026-12-25T02:12:56Z	start	試作 B を開始。Electron 45.8.2（Chromium 156.0.8078.159）を使う	作業時点の npm latest と GitHub の最新安定版が同じだった。46 はまだ beta	npm view electron version、gh api repos/electron/electron/releases/latest	zip の SHA-256 が SHASUMS256.txt と npm 同梱の checksums.json の両方に一致
+2026-12-25T02:12:56Z	build	開発用の electron . ではなく、asar、fuse、hardened runtime、Developer ID 署名まで済ませた .app で試す	通知は署名がないと出ない。計測でも本番と同じ形にしたい	experiments/b-electron/build.mjs	codesign --verify --deep --strict が合格。公証はまだ
+2026-12-25T02:12:56Z	build	切替は before-input-event で受け、メニューのショートカットは予備にする	Slack などが Cmd+1〜9 を自分で使う。ページが固まっていても切り替えられるようにする	experiments/b-electron/app/main.js	open
+2026-12-25T02:12:56Z	notify	ページの Notification は Chromium の経路のまま使い、Service Worker の showNotification だけ本体が代わりに出す	Electron のソースで DisplayPersistentNotification が空実装、GetPushMessagingService が nullptr と確認した	electron v45.8.2 shell/browser/notifications/platform_notification_service.h、shell/browser/electron_browser_context.cc:678	実機で確かめる
+2026-12-25T02:12:56Z	lock	自分の画面操作の前に、machine-lock とは別に combined session の無入力時間も 120 秒待つ	machine-lock が見る HID の値は画面共有の入力を数えていないように見えた（HID 4313 秒、combined 880 秒、HIDIdleTime 887 秒）	親スレッドへ 11:05 ごろ連絡	親に連絡済み
