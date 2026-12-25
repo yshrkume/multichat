@@ -3,7 +3,7 @@
 // Electron の zip は、公式リリースの SHASUMS256.txt と照合したものを ZIP_DIR に置いておく。
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { flipFuses, FuseV1Options as F, FuseVersion } from '@electron/fuses'
@@ -11,7 +11,8 @@ import { sign } from '@electron/osx-sign'
 import { packager } from '@electron/packager'
 
 const ELECTRON = '45.8.2'
-const NAME = 'multichat-proto-b'
+// アプリ名はキーチェーンの項目名にもなる。本物のログインに使う .app は、別の名前で作って鍵を分ける。
+const NAME = process.env.APP_NAME ?? 'multichat-proto-b'
 const ZIP_DIR = process.env.ZIP_DIR ?? path.join(homedir(), 'multichat-lab/b/dist')
 const OUT = process.env.OUT ?? path.join(homedir(), 'multichat-lab/b/build')
 const COOKIE_ENCRYPTION = process.env.COOKIE_ENCRYPTION !== '0'
@@ -24,8 +25,12 @@ if (actual !== expected) throw new Error(`${zip}: sha256 ${actual} != ${expected
 
 const [dir] = await packager({
   dir: path.join(here, 'app'), out: OUT, overwrite: true, quiet: true,
-  name: NAME, appBundleId: 'dev.yshrkume.multichat.proto-b', appVersion: process.env.APP_VERSION ?? '0.0.1',
+  name: NAME, appBundleId: `dev.yshrkume.${NAME.replace('-', '.')}`, appVersion: process.env.APP_VERSION ?? '0.0.1',
   platform: 'darwin', arch: 'arm64', electronVersion: ELECTRON, electronZipDir: ZIP_DIR, asar: true,
+  afterCopy: [({ buildPath }) => { // app.getName() は package.json の名前を使う
+    const file = path.join(buildPath, 'package.json')
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), name: NAME, productName: NAME }, null, 2))
+  }],
   protocols: [{ name: NAME, schemes: [NAME] }],
   extendInfo: {
     LSMinimumSystemVersion: '27.0',

@@ -2,7 +2,9 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 // Notification の動きは変えず、macOS に渡せた時刻とクリックだけを本体へ知らせる。
-contextBridge.executeInMainWorld({
+// パスワードを入れる Google のログイン画面と、その中の枠には、こちらのコードを入れない。
+// about:blank や srcdoc の枠は location に名前が出ないので、origin と祖先で見る。
+if (![self.origin, ...location.ancestorOrigins].includes('https://accounts.google.com')) contextBridge.executeInMainWorld({
   func: (send) => {
     if (!window.Notification) return
     window.Notification = new Proxy(window.Notification, {
