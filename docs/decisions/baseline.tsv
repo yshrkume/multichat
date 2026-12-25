@@ -24,3 +24,5 @@ ts	phase	decision	why	evidence	result
 2026-12-25T04:43:52Z	bench	bench の道具で 7.1.2、7.2.3、Chrome の active を1回ずつ測れた	全対象が測れることが合格条件	evidence/raw/baseline/bench-active（切替10回、待機20秒、通知5回）	4項目とも失敗0。回数が少ないので、値は比較に使わない
 2026-12-25T05:04:33Z	policy	Chrome の suspended が画面のある起動でも動くことを確かめた	前の行の未確認を埋める	evidence/raw/baseline/exp4c.txt	先頭のタブだけが接続を保ち、35秒後も同じ
 2026-12-25T05:04:33Z	login	ログインは 7.1.2 で行い、7.2.3 へ写す。逆向きは使わない	7.2.3 から 7.1.2 へ写すと IndexedDB が消えた。古い Chromium が新しい形式を読めないためと推測	evidence/raw/baseline/exp3.txt	7.1.2 から 7.2.3 は期限つき Cookie、localStorage、IndexedDB が残った。実サービスのログインでは未確認
+2026-12-25T05:14:51Z	incident	13:35:45 から 14:13:39 の結果を捨て、ログインの引き継ぎ、実サービスの画面、Chrome の suspended を取り直す	この間は試作 A の共有ピッカーが画面を占め、アプリの窓が前面に来なかった（親からの連絡）	evidence/raw/baseline/discarded/（exp3 13:48、exp4c 14:04、exp5 14:06）	上の2行の exp4c と exp3 の結果も取り直すまで未確認に戻す
+2026-12-25T05:14:51Z	bench	bench-active の値は比較に使わない	回数が少ないうえ、待機時に別プロジェクトの mysqld が 1 コアの約 99% を使っていた	evidence/raw/baseline/bench-active/records.jsonl の idle_cpu_percent.others（13:32〜13:35）	全対象が測れることの証拠としてだけ使う
