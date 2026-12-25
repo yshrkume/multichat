@@ -124,6 +124,27 @@ UA は既定のまま。何も入力していない。
 - Slack、Chatwork、Facebook は各1回の結果。
 - Google が UA を見て画面を変えることは、この表から言える。その先のログインが通るかは未検証で、いちばん大きな残りの危険。
 
+### Gmail のログインを試す準備
+
+持ち主が本物のアカウントで試すための .app と入口を用意した（作り方は [README](../../experiments/b-electron/README.md)）。ログインはしていない。ログインが通るかは未検証。
+
+| 確かめたこと | 結果 | 証拠 |
+|---|---|---|
+| Gmail のログイン画面 | 出た。既定の UA のまま | `gmail-gate/1.png` |
+| 終了して起動し直す | 同じ画面が出た。Google が置いた Cookie は1件で、作られた時刻も変わらず残っていた。値は暗号化されていた（値は読んでいない） | `gmail-gate/2.png` |
+| 起動中にもう一度開く | 新しい本体は増えず、もとの窓が前面に出た | |
+| 試験用の .app との分離 | 名前と bundle identifier を `multichat-b-login` に分けた。キーチェーンの項目も `multichat-b-login Safe Storage` として別にできた。分けたあともログイン画面が出た | `gmail-gate/3.png` |
+| ログイン中に開いた窓 | 別ドメインでも同じ保存領域で開いた。ログインが終わると、外のサイトに残った窓からのリンクも既定のブラウザに渡った | `signin` |
+| ログイン画面への差し込み | `accounts.google.com` にも、その中の `srcdoc` の枠にも入らなかった。テストページでは両方に入る | `signin` |
+| 遠隔操作の口 | 本体と子プロセスに、待ち受けている TCP ポートはなかった。`navigator.webdriver` は false | `signin` |
+| ログの中身 | 起動、読み込み完了、終了、件数だけ。URL、題名、通知の中身はなかった | `signin/events.jsonl` |
+| ログインの途中の別ドメインの窓 | テストページでは同じ保存領域の窓で開き、既定のブラウザには渡らなかった | `signin/result.json` |
+| Cookie の暗号化 | この .app の `EnableCookieEncryption` は on | `electron-fuses read` |
+
+- この Mac のパスキーは使えない見込み。Electron の説明書によると、google.com の側がこのアプリを登録していないと呼び出せない。試してはいない。セキュリティキーと、スマートフォンのパスキーは未確認。
+- 未読の数は、Gmail の題名の形（`Inbox (3) - ...`）にまだ対応していないので 0 のままになる。
+- Gmail の本文のリンクは、`www.google.com/url` を通るとアプリの中の窓で開く可能性がある（推測）。
+
 ## 7. メモリを減らす設定
 
 重い模擬ページを5つ開き、`throttled` で約 40 秒後に全プロセスの physical footprint を1回だけ測った。

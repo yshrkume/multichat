@@ -10,9 +10,19 @@ const config = JSON.parse(fs.readFileSync(process.argv[at + 1], 'utf8'))
 const policy = config.policy ?? 'active'
 
 const logFd = fs.openSync(config.log, 'a')
-const log = (event, fields = {}, t = Date.now()) =>
+// 本物のログインで使うときは config.private を true にする。ここにある項目しか残らないので、
+// URL、題名、通知の tag や本文はログに入らない。
+const PRIVATE = { launched: ['pid'], loaded: ['service'], gone: ['service', 'reason'], 'child-gone': ['type', 'reason'], quit: [], notification: ['service', 'count'], unread: ['service', 'count'] }
+let notified = 0
+const log = (event, fields = {}, t = Date.now()) => {
+  if (config.private) {
+    if (!PRIVATE[event]) return
+    if (event === 'notification') fields = { ...fields, count: ++notified }
+    fields = Object.fromEntries(PRIVATE[event].map((k) => [k, fields[k]]))
+  }
   fs.writeSync(logFd, JSON.stringify({ t, event, ...fields }) + '\n')
-log('launched', { pid: process.pid })
+}
+const launchedAt = Date.now()
 for (const type of ['uncaughtException', 'unhandledRejection']) process.on(type, (error) => log('error', { error: String(error?.stack ?? error) }))
 
 app.setPath('userData', config.dataDir)
@@ -26,7 +36,21 @@ if (policy === 'active') {
 }
 // probe 用の追加項目。計測では使わない。
 for (const [name, value] of Object.entries(config.switches ?? {})) app.commandLine.appendSwitch(name, value)
-if (!app.requestSingleInstanceLock()) { log('duplicate'); app.exit(3) }
+if (app.requestSingleInstanceLock()) {
+  log('launched', { pid: process.pid }, launchedAt)
+  writeStatus()
+  app.on('second-instance', () => { if (win) { win.restore(); win.show(); app.focus({ steal: true }) } })
+  if (config.private) app.on('will-quit', () => log('quit')) // 探針は最後の行を結果として読むので、ふだんは書かない
+} else { // すぐ終わるとは限らないので、起動中の本体の記録に触らない
+  log('duplicate')
+  app.exit(3)
+}
+
+function writeStatus(sent) {
+  if (!config.status) return
+  const { electron, chrome } = process.versions
+  fs.writeFileSync(config.status, JSON.stringify({ pid: process.pid, electron, chromium: chrome, ...sent }, null, 2) + '\n', { mode: 0o600 })
+}
 
 let win
 let current
@@ -43,6 +67,14 @@ const sameSite = (a, b) => {
   return site(a) === site(b)
 }
 
+// サービス本体のホストを離れているのはログインの途中。会社の認証画面など別ドメインの窓も、同じ保存領域で開く。
+// 開いた窓の URL では決めない。窓が外のサイトに残ると、ログインが終わっても続いて見えるため。
+function signingIn(svc) {
+  const at = svc.view?.webContents.getURL()
+  return Boolean(at) && new URL(at).hostname !== new URL(svc.url).hostname
+}
+const LOGIN_URL = /^(https:|http:\/\/[^/]+\.localhost[:/])/i // localhost は探針用
+
 function setUnread(svc, count) {
   if (count === svc.unread) return
   svc.unread = count
@@ -57,7 +89,7 @@ function wire(svc, wc) {
     if (!input.isAutoRepeat) switchTo(Number(input.key) - 1)
   })
   wc.setWindowOpenHandler(({ url }) => {
-    if (url === 'about:blank' || sameSite(url, svc.url)) {
+    if (url === 'about:blank' || sameSite(url, svc.url) || (signingIn(svc) && LOGIN_URL.test(url))) {
       return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: webPreferences(svc) } }
     }
     // file: や独自のスキームを macOS に渡すと、ページが好きなアプリやファイルを開けてしまう。
@@ -181,7 +213,8 @@ app.whenReady().then(async () => {
     { label: 'Services', submenu: services.map((s, i) => ({ label: s.name, accelerator: `Cmd+${i + 1}`, click: () => switchTo(i) })) },
     { role: 'windowMenu' }
   ]))
-  win = ctx.win = new BaseWindow({ width: 1280, height: 800, useContentSize: true, show: !config.hidden })
+  const [width, height] = config.size ?? [1280, 800]
+  win = ctx.win = new BaseWindow({ width, height, center: true, useContentSize: true, show: !config.hidden })
   win.on('resize', () => services.forEach((s) => s.view?.setBounds({ x: 0, y: 0, ...contentSize() })))
 
   for (const svc of services) {
@@ -207,6 +240,15 @@ app.whenReady().then(async () => {
     const svc = services.find((s) => s.session === event.sender.session)
     if (svc && fromService(svc, event.senderFrame?.origin, 'notification')) onNotification(svc, type, data)
   })
+
+  // 最初の要求で本当に送られた UA を残す。1回読んだら外す。
+  if (config.status) {
+    const [{ session: { webRequest }, url }] = services
+    webRequest.onSendHeaders({ urls: [new URL('/*', url).href] }, ({ requestHeaders: h }) => {
+      webRequest.onSendHeaders(null)
+      writeStatus({ userAgent: h['User-Agent'], brands: h['sec-ch-ua'] })
+    })
+  }
 
   select(services[0])
   if (policy !== 'suspended') {
