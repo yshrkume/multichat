@@ -395,6 +395,8 @@ class Chrome(Target):
     def prepare(self, policy):
         def local_state(state):
             nested(state, "performance_tuning", "high_efficiency_mode").update(state=0)
+            # chrome://discards is a debugging page, which Chrome hides behind this switch.
+            state["internal_only_uis_enabled"] = policy == "suspended"
 
         def preferences(state):
             allowed = nested(state, "profile", "content_settings", "exceptions", "notifications")
