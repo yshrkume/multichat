@@ -137,5 +137,37 @@ def conditions(records):
     return "\n".join(lines)
 
 
-def markdown(records):
-    return f"{table(records)}\n\n{conditions(records)}\n"
+def memory_runs(records):
+    """The good footprint rows of each target, smallest total first."""
+    found = {}
+    for row in usable(records):
+        if row["metric"] == "memory_mib" and "error" not in row:
+            found.setdefault(row["target"], []).append(row)
+    return {name: sorted(rows, key=lambda r: r["value"]) for name, rows in found.items() if name not in unresolved(records)}
+
+
+def breakdown(records):
+    """Which processes make up the footprint, in the run with the median total."""
+    lines = ["| 対象 | プロセス | 数 | 計 (MiB) | 1つずつ (MiB) |", "|---|---|---|---|---|"]
+    for name, rows in memory_runs(records).items():
+        kinds = {}
+        for process in rows[(len(rows) - 1) // 2].get("processes", []):
+            kinds.setdefault(process["name"], []).append(process["mib"])
+        for kind, sizes in sorted(kinds.items(), key=lambda item: -sum(item[1])):
+            each = "、".join(number(size) for size in sorted(sizes, reverse=True))
+            lines.append(f"| {name} | {kind} | {len(sizes)} | {number(sum(sizes))} | {each} |")
+    return "\n".join(lines)
+
+
+def shares(records, base):
+    """Median footprint of each target as a share of the base's."""
+    medians = {name: spread([r["value"] for r in rows])["median"] for name, rows in memory_runs(records).items()}
+    if base not in medians:
+        return f"{base} の合計 footprint がないので、割合は出せない。"
+    return "\n".join([f"| 対象 | 合計 footprint の中央値 (MiB) | {base} に対する割合 |", "|---|---|---|",
+                      *(f"| {name} | {number(median)} | {100 * median / medians[base]:.0f}% |" for name, median in medians.items())])
+
+
+def markdown(records, base=None):
+    parts = [table(records), *([shares(records, base)] if base else []), breakdown(records), conditions(records)]
+    return "\n\n".join(parts) + "\n"

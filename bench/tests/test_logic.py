@@ -250,6 +250,15 @@ class ReportTest(unittest.TestCase):
     def test_a_failure_of_the_app_itself_is_not_measured_again(self):
         self.assertEqual(report.left(self.rows("memory_mib", {"error": "the app exited"}) + [self.ended], ["a"], 1), [])
 
+    def test_the_footprint_is_broken_down_and_compared(self):
+        def memory(target, value, *sizes):
+            return [{"target": target, "round": 0, "metric": "memory_mib", "value": value,
+                     "processes": [{"name": name, "mib": mib} for name, mib in sizes]}, {**self.ended, "target": target}]
+        rows = memory("a", 200.0, ("main", 80.0), ("page", 50.0), ("page", 70.0)) + memory("b", 130.0, ("main", 130.0))
+        self.assertIn("| a | page | 2 | 120 | 70.0、50.0 |", report.breakdown(rows))
+        self.assertIn("| b | 130 | 65% |", report.shares(rows, "a"))
+        self.assertIn("割合は出せない", report.shares(rows, "c"))
+
     def test_an_app_that_was_never_launched_still_gets_a_table(self):
         rows = self.rows("run", {"load": [1.0, 1.0, 1.0], "app_version": "1", "macos": "27"}) + self.rows("startup_ms", {"error": "the app did not start"}) + [self.ended]
         self.assertIn("値なし（失敗 1/1）", report.markdown(rows))

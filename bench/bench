@@ -117,7 +117,7 @@ def load(records):
 
 
 def show_report(options):
-    print(report.markdown(report.load(os.path.join(options.folder, "records.jsonl"))))
+    print(report.markdown(report.load(os.path.join(options.folder, "records.jsonl")), options.against))
 
 
 def memory(options):
@@ -189,6 +189,7 @@ def main():
     many.set_defaults(call=compare)
     again = commands.add_parser("report")
     again.add_argument("folder")
+    again.add_argument("--against", metavar="NAME", help="also print each footprint as a share of this target's")
     again.set_defaults(call=show_report)
     running = commands.add_parser("memory")
     running.add_argument("pid", type=int)
