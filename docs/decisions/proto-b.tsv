@@ -29,3 +29,5 @@ ts	phase	decision	why	evidence	result
 2026-12-25T05:58:14Z	gmail	サービス本体のホストを離れているあいだは、別ドメインの窓も同じ保存領域で開く	会社の認証画面などが既定のブラウザに飛ぶと、ログインが途中で切れる。ログイン後は外部リンクとして扱う	probes/signin.js の signingIn と signedIn	できる
 2026-12-25T05:58:14Z	gmail	accounts.google.com には preload のコードを入れない	パスワードを入れる画面に自分のコードを入れたくない。通知の橋渡しもそこでは要らない	experiments/b-electron/app/preload.js	ログイン画面は出た。ログインは未検証
 2026-12-25T05:58:14Z	gmail	パスキーの設定は入れない	Associated Domains とプロファイルが要り、google.com のドメインには付けられないと読んだ	electron v45.8.2 electron.d.ts の configureWebAuthn	未検証。パスワードか別の方法でログインする必要がある
+2026-12-25T06:15:46Z	gmail	ログイン中かどうかは、サービス本体の View の URL だけで決める	開いた窓の URL で決めると、外のサイトに残った窓がログイン後も続きと見なされ、任意の URL を同じ保存領域で開けた	PR #8 の自動レビュー、probes/signin.js の signedIn	直した
+2026-12-25T06:15:46Z	gmail	本物のログインに使う .app の名前を multichat-b-login に分ける	同じ名前だと、試験用の .app が許可画面なしに同じ鍵を使える	security find-generic-password で別の項目ができたことを確認（値は読んでいない）	直した。UA のアプリ名も変わる

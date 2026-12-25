@@ -37,13 +37,14 @@ open -n ~/multichat-lab/b/build/multichat-proto-b-darwin-arm64/multichat-proto-b
 
 ```sh
 mkdir -p -m 700 ~/multichat-lab/b/gmail
-scripts/machine-lock build -- env OUT=$HOME/multichat-lab/b/gmail/app node experiments/b-electron/build.mjs
+scripts/machine-lock build -- env APP_NAME=multichat-b-login OUT=$HOME/multichat-lab/b/gmail/app node experiments/b-electron/build.mjs
 install -m 700 experiments/b-electron/gmail-open ~/multichat-lab/b/gmail/open
 ~/multichat-lab/b/gmail/open            # Gmail だけの窓を前面に出す
 ~/multichat-lab/b/gmail/open --status   # PID、版、実際に送った UA
 ~/multichat-lab/b/gmail/open --quit     # 正常に終了する
 ```
 
+- 名前と bundle identifier を分けるので、キーチェーンの項目も試験用の .app とは別になる。
 - データは `~/multichat-lab/b/gmail/data`（0700）。ログインが入るので、中を読まない、消さない、コピーしない。
 - `private: true` で動くので、ログには起動、読み込み完了、プロセスの終了、通知の件数、未読の数しか残らない。URL、題名、通知の中身は残らない。
 - 使っているあいだは作り直さない。先に `open --quit` で終える。

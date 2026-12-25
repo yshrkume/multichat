@@ -133,6 +133,9 @@ UA は既定のまま。何も入力していない。
 | Gmail のログイン画面 | 出た。既定の UA のまま | `gmail-gate/1.png` |
 | 終了して起動し直す | 同じ画面が出た。Google が置いた Cookie は1件で、作られた時刻も変わらず残っていた。値は暗号化されていた（値は読んでいない） | `gmail-gate/2.png` |
 | 起動中にもう一度開く | 新しい本体は増えず、もとの窓が前面に出た | |
+| 試験用の .app との分離 | 名前と bundle identifier を `multichat-b-login` に分けた。キーチェーンの項目も `multichat-b-login Safe Storage` として別にできた。分けたあともログイン画面が出た | `gmail-gate/3.png` |
+| ログイン中に開いた窓 | 別ドメインでも同じ保存領域で開いた。ログインが終わると、外のサイトに残った窓からのリンクも既定のブラウザに渡った | `signin` |
+| ログイン画面への差し込み | `accounts.google.com` にも、その中の `srcdoc` の枠にも入らなかった。テストページでは両方に入る | `signin` |
 | 遠隔操作の口 | 本体と子プロセスに、待ち受けている TCP ポートはなかった。`navigator.webdriver` は false | `signin` |
 | ログの中身 | 起動、読み込み完了、終了、件数だけ。URL、題名、通知の中身はなかった | `signin/events.jsonl` |
 | ログインの途中の別ドメインの窓 | テストページでは同じ保存領域の窓で開き、既定のブラウザには渡らなかった | `signin/result.json` |

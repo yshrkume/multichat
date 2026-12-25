@@ -40,7 +40,7 @@ if (app.requestSingleInstanceLock()) {
   log('launched', { pid: process.pid }, launchedAt)
   writeStatus()
   app.on('second-instance', () => { if (win) { win.restore(); win.show(); app.focus({ steal: true }) } })
-  app.on('will-quit', () => log('quit'))
+  if (config.private) app.on('will-quit', () => log('quit')) // 探針は最後の行を結果として読むので、ふだんは書かない
 } else { // すぐ終わるとは限らないので、起動中の本体の記録に触らない
   log('duplicate')
   app.exit(3)
@@ -67,6 +67,14 @@ const sameSite = (a, b) => {
   return site(a) === site(b)
 }
 
+// サービス本体のホストを離れているのはログインの途中。会社の認証画面など別ドメインの窓も、同じ保存領域で開く。
+// 開いた窓の URL では決めない。窓が外のサイトに残ると、ログインが終わっても続いて見えるため。
+function signingIn(svc) {
+  const at = svc.view?.webContents.getURL()
+  return Boolean(at) && new URL(at).hostname !== new URL(svc.url).hostname
+}
+const LOGIN_URL = /^(https:|http:\/\/[^/]+\.localhost[:/])/i // localhost は探針用
+
 function setUnread(svc, count) {
   if (count === svc.unread) return
   svc.unread = count
@@ -81,9 +89,7 @@ function wire(svc, wc) {
     if (!input.isAutoRepeat) switchTo(Number(input.key) - 1)
   })
   wc.setWindowOpenHandler(({ url }) => {
-    // サービス本体のホストを離れているのはログインの途中。会社の認証画面など別ドメインの窓も、同じ保存領域で開く。
-    const signingIn = new URL(wc.getURL() || svc.url).hostname !== new URL(svc.url).hostname
-    if (url === 'about:blank' || sameSite(url, svc.url) || (signingIn && /^https?:/i.test(url))) {
+    if (url === 'about:blank' || sameSite(url, svc.url) || (signingIn(svc) && LOGIN_URL.test(url))) {
       return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: webPreferences(svc) } }
     }
     // file: や独自のスキームを macOS に渡すと、ページが好きなアプリやファイルを開けてしまう。

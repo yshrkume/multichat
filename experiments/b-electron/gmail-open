@@ -6,7 +6,7 @@
 set -eu
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
-app=$here/app/multichat-proto-b-darwin-arm64/multichat-proto-b.app
+app=$here/app/multichat-b-login-darwin-arm64/multichat-b-login.app
 status=$here/status.json
 
 # PID は使い回されるので、この入口の config で動いている本体かも確かめる。
