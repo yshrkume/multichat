@@ -1,0 +1,67 @@
+#!/bin/sh
+# Build the two small apps that bench is tested with, into ~/multichat-lab/bench.
+#
+#   usage: bench/targets/build minwk|electron [output-dir]
+#
+# minwk also builds disturb, which gets in the way of a measurement on purpose.
+# electron needs the official zip in <output-dir>/dl next to its SHASUMS256.txt.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+OUT=${2:-$HOME/multichat-lab/bench}
+mkdir -p "$OUT"
+
+case "${1:-}" in
+  minwk)
+    APP=$OUT/MinWK.app
+    rm -rf "$APP"
+    mkdir -p "$APP/Contents/MacOS"
+    xcrun swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/MinWK" "$HERE/minwk/main.swift"
+    xcrun swiftc -O -swift-version 5 -o "$OUT/disturb" "$HERE/disturb/main.swift"
+    cat >"$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>dev.yshrkume.multichat.bench.minwk</string>
+  <key>CFBundleExecutable</key>
+  <string>MinWK</string>
+  <key>CFBundleName</key>
+  <string>MinWK</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+  </dict>
+</dict>
+</plist>
+EOF
+    codesign --force --sign - "$APP" 2>/dev/null
+    ;;
+  electron)
+    APP=$OUT/MinElectron.app
+    cd "$OUT/dl"
+    for ZIP in electron-v*-darwin-arm64.zip; do :; done
+    grep " \*$ZIP\$" SHASUMS256.txt | shasum -a 256 -c - >/dev/null
+    rm -rf "$APP" unpacked
+    mkdir unpacked
+    ditto -x -k "$ZIP" unpacked
+    mv unpacked/Electron.app "$APP"
+    rm -rf unpacked "$APP/Contents/Resources/default_app.asar"
+    mkdir "$APP/Contents/Resources/app"
+    cp "$HERE/electron/main.js" "$HERE/electron/package.json" "$APP/Contents/Resources/app/"
+    plutil -replace CFBundleIdentifier -string dev.yshrkume.multichat.bench.electron "$APP/Contents/Info.plist"
+    plutil -replace CFBundleName -string MinElectron "$APP/Contents/Info.plist"
+    codesign --force --deep --sign - "$APP" 2>/dev/null
+    ;;
+  *)
+    sed -n '2,7s/^# \{0,1\}//p' "$0" >&2
+    exit 2
+    ;;
+esac
+codesign --verify --deep "$APP"
+echo "$APP"

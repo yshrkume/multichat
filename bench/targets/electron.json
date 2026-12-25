@@ -1,0 +1,8 @@
+{
+  "name": "electron",
+  "app": "~/multichat-lab/bench/MinElectron.app",
+  "dataDir": "~/multichat-lab/bench/electron-data",
+  "config": {},
+  "args": ["--config", "{config}"],
+  "window": [60, 60, 1280, 828]
+}

@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Measure chat apps from the outside. See bench/README.md.
+
+  bench/bench run TARGET.json... [options]          one run of each app, one after another
+  bench/bench compare TARGET.json... [--rounds 5]   alternate the apps, then print a table
+  bench/bench report DIR                            print the table of an earlier run again
+  bench/bench memory PID                            footprint of an app that is already running
+  bench/bench leakcheck TARGET.json [--beside T]    look for processes that the footprint misses
+"""
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from contextlib import nullcontext
+
+from benchlib import report
+from benchlib.errors import Failed
+from benchlib.leakcheck import names, one_round, summary
+from benchlib.measure import MIB, Recorder, describe, footprint_tool, measure, wanted
+from benchlib.membership import members
+from benchlib.mock import Mock, MockFailed
+from benchlib.probe import BENCH, Probe, build
+from benchlib.services import PORT
+from benchlib.session import Session, UserActive
+from benchlib.target import App, Target
+
+REPO = os.path.dirname(BENCH)
+USER_IS_BACK = 3  # exit status
+SETTINGS = ("switches", "idle", "settle", "notifications", "port", "query")
+
+
+def under_measure_lock():
+    """Start this command again under the machine lock, unless it already holds it."""
+    if os.environ.get("MULTICHAT_LOCK") == "measure":
+        return
+    lock = os.path.join(REPO, "scripts", "machine-lock")
+    os.execv(lock, [lock, "measure", "--", sys.executable, *sys.argv])
+
+
+def new_folder():
+    path = os.path.join(REPO, "evidence", "raw", "bench", time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(path)
+    return path
+
+
+def run(options):
+    targets = [Target(path, options.port, options.query) for path in options.targets]
+    under_measure_lock()
+    build()
+    out = options.out or new_folder()
+    with Probe() as probe:
+        session = Session(probe)
+    for target in targets:
+        recorder = Recorder(os.path.join(out, "records.jsonl"), target=target.name, round=options.round, attempt=options.attempt)
+        describe(target, recorder)
+        log = os.path.join(out, f"serve-{target.name}-{options.round}-{options.attempt}.jsonl")
+        try:
+            mock = Mock(options.port, log) if target.mock else nullcontext()
+            with Probe() as probe, mock as services:
+                measure(probe, target, recorder, services, options, session)
+        except MockFailed as error:
+            for name in wanted(options):
+                recorder.write(name, error=str(error))
+    # The next run could be next in the same turn of the lock.
+    with Probe() as probe:
+        try:
+            session.check(probe)
+        except UserActive:
+            sys.exit(USER_IS_BACK)
+        except Failed:
+            pass  # A locked screen is the next run's failure to report.
+
+
+def compare(options):
+    out = options.out or new_folder()
+    os.makedirs(out, exist_ok=True)
+    passed = [f"--{name}={getattr(options, name)}" for name in SETTINGS]
+    # Each turn of the machine lock can mean a long wait, so take as many runs into one as fit in its 10 minutes.
+    seconds = 40 + options.switches * 0.75 + options.settle + options.idle + options.notifications * 2
+    together = max(1, int(560 // seconds))
+    records = os.path.join(out, "records.jsonl")
+    names = {path: Target(path, options.port, options.query).name for path in options.targets}
+    # Rotate, so that no app always runs first or right after the same neighbour.
+    rounds = {number: options.targets[number % len(names):] + options.targets[:number % len(names)] for number in range(options.rounds)}
+    for attempt in range(1 + options.retries):
+        for number, order in rounds.items():
+            for start in range(0, len(order), together):
+                batch = order[start:start + together]
+                status = subprocess.run([sys.executable, __file__, "run", *batch, "--out", out, "--round", str(number),
+                                         "--attempt", str(attempt), *passed]).returncode
+                # The next batch waits for the user to leave when it takes the lock, unless the lock is held already.
+                if status and (status != USER_IS_BACK or os.environ.get("MULTICHAT_LOCK")):
+                    sys.exit(status)
+        noisy = report.noisy_runs(report.load(records))
+        rounds = {number: [path for path in order if (names[path], number, attempt) in noisy] for number, order in rounds.items()}
+    print(out)
+    print(report.markdown(report.load(records)))
+
+
+def show_report(options):
+    print(report.markdown(report.load(os.path.join(options.folder, "records.jsonl"))))
+
+
+def memory(options):
+    with Probe() as probe:
+        found = members(probe.call("processes"), [options.pid])
+    if not found or any(p["footprint"] is None for p in found):
+        sys.exit(f"bench: cannot read every process of {options.pid}")
+    for process in sorted(found, key=lambda p: -p["footprint"]):
+        print(f"{process['footprint'] / MIB:9.1f} MiB  {process['pid']:6}  {os.path.basename(process['path'])}")
+    print(f"{sum(p['footprint'] for p in found) / MIB:9.1f} MiB  total of {len(found)}")
+    print(json.dumps(footprint_tool([p["pid"] for p in found])))
+
+
+def leakcheck(options):
+    target = Target(options.target, options.port, "weight=light")
+    beside = Target(options.beside, options.port + 1, "weight=light") if options.beside else None
+    under_measure_lock()
+    build()
+    out = options.out or new_folder()
+    with Probe() as probe, Mock(options.port, os.path.join(out, "serve.jsonl")) as mock, \
+            Mock(options.port + 1, os.path.join(out, "serve-beside.jsonl")) as other_mock:
+        neighbour = App(probe, beside) if beside else None
+        session = Session(probe)
+        try:
+            session.check(probe)
+            if neighbour:
+                neighbour.launch()
+                time.sleep(5)
+            always = None
+            for number in range(options.rounds):
+                found = one_round(probe, target, mock, options.seconds, session)
+                if neighbour:
+                    found["neighbour"] = names(neighbour.members())
+                    found["neighbour_pages"] = sum(len(s["clients"]) for s in other_mock.state().values())
+                with open(os.path.join(out, "leakcheck.jsonl"), "a") as file:
+                    file.write(json.dumps({"target": target.name, "round": number, **found}) + "\n")
+                print(f"{target.name} round {number}\n{summary(found)}\n", flush=True)
+                suspects = {s["name"] for s in found["suspects"]}
+                always = suspects if always is None else always & suspects
+            print(f"suspects in all {options.rounds} rounds: {', '.join(sorted(always)) or 'none'}")
+        except Failed as error:
+            sys.exit(f"bench: {error}")
+        finally:
+            if neighbour:
+                neighbour.quit()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(required=True, metavar="command")
+    settings = argparse.ArgumentParser(add_help=False)
+    settings.add_argument("--out", help="folder for records, default evidence/raw/bench/<time>")
+    settings.add_argument("--switches", type=int, default=100)
+    settings.add_argument("--settle", type=int, default=30, help="seconds to wait before the idle measurement")
+    settings.add_argument("--idle", type=int, default=60, help="seconds of idle CPU")
+    settings.add_argument("--notifications", type=int, default=20)
+    settings.add_argument("--port", type=int, default=PORT)
+    settings.add_argument("--query", default="weight=heavy", help="query string of every mock service URL")
+
+    one = commands.add_parser("run", parents=[settings])
+    one.add_argument("targets", nargs="+")
+    one.add_argument("--round", type=int, default=0)
+    one.add_argument("--attempt", type=int, default=0)
+    one.set_defaults(call=run)
+    many = commands.add_parser("compare", parents=[settings])
+    many.add_argument("targets", nargs="+")
+    many.add_argument("--rounds", type=int, default=5)
+    many.add_argument("--retries", type=int, default=2, help="times to repeat a run during which another process kept a core busy")
+    many.set_defaults(call=compare)
+    again = commands.add_parser("report")
+    again.add_argument("folder")
+    again.set_defaults(call=show_report)
+    running = commands.add_parser("memory")
+    running.add_argument("pid", type=int)
+    running.set_defaults(call=memory)
+    leaks = commands.add_parser("leakcheck")
+    leaks.add_argument("target")
+    leaks.add_argument("--beside", help="another target to keep running at the same time")
+    leaks.add_argument("--rounds", type=int, default=3)
+    leaks.add_argument("--seconds", type=int, default=20, help="length of each window")
+    leaks.add_argument("--port", type=int, default=PORT)
+    leaks.add_argument("--out")
+    leaks.set_defaults(call=leakcheck)
+    options = parser.parse_args()
+    # Unwind on a kill too, so that the app and the services started here are stopped.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    options.call(options)
+
+
+if __name__ == "__main__":
+    main()

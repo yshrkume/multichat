@@ -20,6 +20,7 @@ Ferdium、Chrome、試作 A〜D を同じ条件で比べるための取り決め
 - ビルドとテストは `scripts/machine-lock build -- <コマンド>`、計測は `scripts/machine-lock measure -- <コマンド>` で動かす。`scripts/check` は自分でロックを取る。
 - `measure` は、ビルドが終わり、持ち主の入力が 120 秒途切れるまで待つ。画面を動かす確認も `measure` で行う。
 - 1回の `measure` は 10 分以内に区切る。長い計測は分けて、方式を交互に測る。
+- 計測の途中で T3 の返答を終えない。T3 は、スレッドが待機に入って約2分たつと、そこから起動したプロセスを `open` で開いたアプリまで SIGKILL で止める（2026-12-25 に確認）。長い計測は `t3_background_wait` に登録して待つ。
 - 計測が終わったら、自分が起動したアプリを終了する。持ち主の Ferdium、Chrome、Discord は動いたままでよい。止めない。
 
 ## 試作アプリの起動方法

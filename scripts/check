@@ -27,6 +27,12 @@ echo "ok actionlint"
 scripts/test-machine-lock
 echo "ok machine-lock"
 
+# These need no GUI session: the mock services, the arithmetic, the process sensors, and that the Swift parts build.
+python3 -m unittest discover -s bench/tests -t bench 2>"$WORK/bench" || { cat "$WORK/bench" >&2; exit 1; }
+echo "ok bench: $(grep '^Ran' "$WORK/bench")"
+bench/targets/build minwk "$WORK/targets" >/dev/null
+echo "ok bench target"
+
 # The Swift toolchain must build and run a binary against the current SDK.
 printf 'import WebKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\n' >"$WORK/main.swift"
 xcrun swiftc -o "$WORK/probe" "$WORK/main.swift"
