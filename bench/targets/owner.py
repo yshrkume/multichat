@@ -24,6 +24,11 @@ ROOTS = {
         f"{LIBRARY}/HTTPStorages/{CHROME_ID}",
         f"{LIBRARY}/Saved Application State/{CHROME_ID}.savedState",
     ],
+    # Every Chrome writes here, whatever its profile. No switch keeps it out.
+    "google_shared": [
+        f"{LIBRARY}/Application Support/Google/GoogleUpdater",
+        f"{LIBRARY}/Application Support/Google/RLZ",
+    ],
     "system": [
         f"{LIBRARY}/LaunchAgents",
         f"{LIBRARY}/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist",

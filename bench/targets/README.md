@@ -64,4 +64,7 @@ Chrome は持ち主と同じ `/Applications/Google Chrome.app` を使うので�
 - クラッシュ報告は `--user-data-dir` を付けても持ち主の既定のプロファイルに書かれる。`BREAKPAD_DUMP_LOCATION` で専用のデータに移す。
 - `--use-mock-keychain` で、キーチェーンの「Chrome Safe Storage」を読まない。
 - メモリセーバーは、版 159 の登録上の既定では無効。有効でも、破棄は最短で2時間後（積極的）、4時間後（中）、6時間後（控えめ）なので、短い計測には現れない。設定で無効にして条件を固定する。
+- 通知を許可したタブは、メモリセーバーと同じ理由（`PROACTIVE`）では破棄されない。通知を使うチャットのタブは、実際の Chrome でも裏に残ると考えられる。`suspended` は、メモリ不足のときと同じ理由（`URGENT`）で破棄する。
+- **防げない書き込みが2つある。** 計測用の Chrome を起動すると `~/Library/Application Support/Google/` の下で、`GoogleUpdater`（更新の確認の記録）と `RLZ/RlzStore.plist`（配布元の集計用の時刻）が書き換わる。プロファイル、ログイン、設定は入っていない。`GoogleUpdater` は持ち主の Mac で1時間ごとにも動いている。止める起動引数は見つからなかった。`owner-state` は `google_shared` として分けて数える。
+- 起動が更新の確認のきっかけになるので、計測の途中で Chrome の版が変わりうる。
 - **bundle identifier は持ち主の Chrome と同じ。** 持ち主の Chrome が動いていないあいだに計測用の Chrome を動かすと、ほかのアプリで開いたリンクが計測用の側に届きうる。`machine-lock measure` の下で動かし、終わったらすぐ止める。

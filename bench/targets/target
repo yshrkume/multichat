@@ -77,13 +77,14 @@ LOCAL_TOKEN = ("eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJGZXJkaSBJbnRlcm5
 
 # chrome://discards is the only way to discard a tab on demand: Memory Saver waits at
 # least 2 hours, and Google Chrome no longer loads extensions from the command line.
+# The reason is URGENT because Chrome spares tabs that may notify from anything milder.
 DISCARD_HIDDEN = """(async keep => {
   const {DetailsProvider} = await import("chrome://discards/discards.mojom-webui.js");
   const {LifecycleUnitDiscardReason} = await import("chrome://discards/lifecycle_unit_state.mojom-webui.js");
   const provider = DetailsProvider.getRemote();
   for (const tab of (await provider.getTabDiscardsInfo()).infos)
     if (tab.tabUrl !== keep && !tab.tabUrl.startsWith("chrome:"))
-      await provider.discardById(tab.id, LifecycleUnitDiscardReason.PROACTIVE);
+      await provider.discardById(tab.id, LifecycleUnitDiscardReason.URGENT);
   return (await provider.getTabDiscardsInfo()).infos.filter(tab => tab.discardCount).length;
 })"""
 
