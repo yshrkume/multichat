@@ -410,11 +410,12 @@ def measure(probe, target, recorder, mock, options):
         with contextlib.suppress(Failed):
             probe.call("unwatch")
         run.load.sample(now=True)
-        busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
-        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], load=os.getloadavg())
         # A new probe, because a dead one is among the reasons to be here.
         with Probe() as run.app.probe:
             recorder.write("quit", killed=run.app.quit())
+        # After quit, which finds the processes of an app that failed before its first step.
+        busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
+        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], load=os.getloadavg())
 
 
 def wanted(options):

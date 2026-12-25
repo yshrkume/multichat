@@ -148,12 +148,12 @@ class App:
             return []
         processes = self.processes()
         roots = self.roots(processes)
-        mine = {**self.seen, **{identity(p): p for p in members(processes, roots)}}
+        self.seen.update((identity(p), p) for p in members(processes, roots))
         for pid in roots:
             os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            left = [p for p in self.processes() if identity(p) in mine]
+            left = [p for p in self.processes() if identity(p) in self.seen]
             if not left:
                 return []
             time.sleep(0.1)
