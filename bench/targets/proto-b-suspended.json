@@ -1,0 +1,8 @@
+{
+  "name": "proto-b-suspended",
+  "app": "~/multichat-lab/b/build/multichat-proto-b-darwin-arm64/multichat-proto-b.app",
+  "dataDir": "~/multichat-lab/bench/proto-b-data",
+  "config": {"policy": "suspended"},
+  "args": ["--config", "{config}"],
+  "waitLoaded": false
+}

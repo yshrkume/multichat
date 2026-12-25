@@ -1,0 +1,8 @@
+{
+  "name": "proto-c-suspended",
+  "app": "~/multichat-lab/bench/proto-c/MultichatC.app",
+  "dataDir": "~/multichat-lab/bench/proto-c-data",
+  "config": {"policy": "suspended"},
+  "args": ["--config", "{config}"],
+  "waitLoaded": false
+}

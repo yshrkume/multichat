@@ -148,7 +148,7 @@ def value(records, target, metric):
 
 
 def judge_faults(records, verdict):
-    records = report.quiet(records)
+    records = report.usable(records)
     for app in APPS:
         for base, fault, metric, change, error in EXPECTED:
             plain, faulty = value(records, named(app, base), metric), value(records, named(app, fault), metric)
@@ -166,7 +166,7 @@ def judge_faults(records, verdict):
 
 
 def judge_broken(records, verdict):
-    records = report.quiet(records)
+    records = report.usable(records)
     for app in APPS:
         rows = [r for r in records if r["target"] == f"{app}-nokeys"]
         samples = [r for r in rows if r["metric"] == "switch_sample"]

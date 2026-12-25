@@ -305,6 +305,10 @@ class Run:
             self.check_view()
             name = self.target.services[number % len(self.target.services)]
             message = self.mock.request(f"/api/send?service={name}")["sent"][0]
+            if not message["clients"]:
+                missing += 1
+                self.recorder.write("notification_sample", service=name, id=message["id"], pages=0, error="no page was open to receive it")
+                continue
             times = self.wait_for_notification(message)
             by_app = [e["t"] for e in self.events("notification") if e["service"] == name and e["tag"] == str(message["id"])]
             sample = {"service": name, "id": message["id"], "value": elapsed_ms(message, times["accepted"]),
@@ -382,6 +386,7 @@ def measure(probe, target, recorder, mock, options, session):
         "notification_ms": lambda: run.notifications(options.notifications),
     }
     pending = wanted(options)
+    touched = False
     try:
         run.check_session()
         if mock and target.message_delay_ms:
@@ -410,6 +415,7 @@ def measure(probe, target, recorder, mock, options, session):
                 recorder.write(pending[0], error=str(error))
             pending.pop(0)
     except Failed as error:
+        touched = isinstance(error, UserActive)
         for name in pending:
             recorder.write(name, error=str(error))
     finally:
@@ -421,7 +427,7 @@ def measure(probe, target, recorder, mock, options, session):
             recorder.write("quit", killed=run.app.quit())
         # After quit, which finds the processes of an app that failed before its first step.
         busiest = peaks(run.load.samples, excluded={pid for pid, _ in run.app.seen})
-        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], load=os.getloadavg())
+        recorder.write("load", busiest=busiest[:10], noisy=[p for p in busiest if p["percent"] >= LIMIT], touched=touched, load=os.getloadavg())
 
 
 def wanted(options):
@@ -430,8 +436,8 @@ def wanted(options):
     return ["startup_ms", *(name for name, amount in asked.items() if amount)]
 
 
-def describe(target, recorder):
-    recorder.write("run", app_version=target.version, bundle_id=target.bundle_id, load=os.getloadavg(), macos=macos_version(),
+def describe(target, recorder, settings):
+    recorder.write("run", settings=settings, app_version=target.version, bundle_id=target.bundle_id, load=os.getloadavg(), macos=macos_version(),
                    services=target.services, urls=target.urls, config=target.config)
 
 

@@ -209,41 +209,53 @@ class ReportTest(unittest.TestCase):
     def rows(self, metric, *rows):
         return [{"target": "a", "round": 0, "metric": metric, **row} for row in rows]
 
+    ended = {"target": "a", "round": 0, "metric": "load", "noisy": []}
+
     def line(self, records, title):
         return next(line for line in report.table(records).splitlines() if line.startswith(f"| {title}"))
 
     def test_failed_runs_are_counted_next_to_the_median(self):
-        rows = self.rows("memory_mib", {"value": 200.0}, {"error": "gone"}, {"value": 100.0}, {"value": 300.0})
+        rows = self.rows("memory_mib", {"value": 200.0}, {"error": "gone"}, {"value": 100.0}, {"value": 300.0}) + [self.ended]
         self.assertEqual(self.line(rows, "合計"), "| 合計 footprint (MiB) | 200（100–300、3 回、失敗 1/4） |")
 
     def test_all_failures_print_no_number(self):
         rows = self.rows("memory_mib", {"error": "gone"}) + self.rows("switch_sample", *[{"error": "x"}] * 3) \
-            + self.rows("switch_ms", {"p50": None, "p95": None, "failures": 3})
+            + self.rows("switch_ms", {"p50": None, "p95": None, "failures": 3}) + [self.ended]
         self.assertIn("値なし（失敗 1/1）", self.line(rows, "合計"))
         self.assertIn("値なし（3 回、失敗 3）", self.line(rows, "切替 (ms) p95"))
 
-    def attempt(self, number, attempt, value, *noisy):
+    def attempt(self, number, attempt, value, *noisy, touched=False):
         noisy = [{"name": name, "percent": percent} for name, percent in noisy]
         return [{"target": "a", "round": number, "attempt": attempt, "metric": "memory_mib", "value": value},
-                {"target": "a", "round": number, "attempt": attempt, "metric": "load", "noisy": noisy}]
+                {"target": "a", "round": number, "attempt": attempt, "metric": "load", "noisy": noisy, "touched": touched}]
 
     def test_a_noisy_run_is_replaced_by_its_repeat(self):
         rows = self.attempt(0, 0, 100.0) + self.attempt(1, 0, 900.0, ("mysqld", 99.4)) + self.attempt(1, 1, 200.0)
         self.assertIn("150（100–200、2 回）", self.line(rows, "合計"))
-        self.assertIn("1（mysqld 99%）", self.line(rows, "負荷で外した回"))
+        self.assertIn("負荷 1（mysqld 99%）", self.line(rows, "外した回"))
 
     def test_a_round_that_stays_noisy_leaves_no_numbers(self):
         rows = self.attempt(0, 0, 100.0) + self.attempt(1, 0, 900.0, ("mysqld", 99.4)) + self.attempt(1, 1, 800.0, ("node", 60.0), ("mysqld", 70.0))
         self.assertEqual(self.line(rows, "合計"), "| 合計 footprint (MiB) | 負荷が高く測れない |")
         self.assertIn("負荷が高く測れない", self.line(rows, "切替 (ms) p95"))
-        self.assertIn("2（mysqld 99%、node 60%）", self.line(rows, "負荷で外した回"))
+        self.assertIn("負荷 2（mysqld 99%、node 60%）", self.line(rows, "外した回"))
+
+    def test_a_run_cut_short_from_outside_is_left_out_and_measured_again(self):
+        rows = self.attempt(0, 0, 900.0, touched=True) + self.attempt(1, 0, 800.0)[:1] + self.attempt(2, 0, 100.0)
+        self.assertIn("100（100–100、1 回）", self.line(rows, "合計"))
+        self.assertIn("持ち主の入力 1、途中で停止 1", self.line(rows, "外した回"))
+        self.assertEqual(report.left(rows, ["a", "b"], 3), [("a", 0), ("b", 0), ("a", 1), ("b", 1), ("b", 2)])
+        self.assertEqual(report.left(rows + self.attempt(0, 1, 120.0) + self.attempt(1, 1, 140.0), ["a"], 3), [])
+
+    def test_a_failure_of_the_app_itself_is_not_measured_again(self):
+        self.assertEqual(report.left(self.rows("memory_mib", {"error": "the app exited"}) + [self.ended], ["a"], 1), [])
 
     def test_an_app_that_was_never_launched_still_gets_a_table(self):
-        rows = self.rows("run", {"load": [1.0, 1.0, 1.0], "app_version": "1", "macos": "27"}) + self.rows("startup_ms", {"error": "someone used the Mac"})
+        rows = self.rows("run", {"load": [1.0, 1.0, 1.0], "app_version": "1", "macos": "27"}) + self.rows("startup_ms", {"error": "the app did not start"}) + [self.ended]
         self.assertIn("値なし（失敗 1/1）", report.markdown(rows))
 
     def test_what_was_not_measured_says_so(self):
-        self.assertIn("未検証", self.line(self.rows("memory_mib", {"value": 1.0}), "起動"))
+        self.assertIn("未検証", self.line(self.rows("memory_mib", {"value": 1.0}) + [self.ended], "起動"))
 
 
 if __name__ == "__main__":

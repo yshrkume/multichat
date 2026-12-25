@@ -23,15 +23,32 @@ def noisy_runs(records):
     return {run_of(r): r["noisy"] for r in records if r["metric"] == "load" and r["noisy"]}
 
 
-def quiet(records):
-    noisy = noisy_runs(records)
-    return [r for r in records if run_of(r) not in noisy]
+def touched_runs(records):
+    """The runs that stopped because someone used the Mac."""
+    return {run_of(r) for r in records if r["metric"] == "load" and r.get("touched")}
+
+
+def cut_runs(records):
+    """The runs that were killed before their last record."""
+    return {run_of(r) for r in records} - {run_of(r) for r in records if r["metric"] == "load"}
+
+
+def usable(records):
+    """Without the runs that say nothing about the app. Its own failures stay."""
+    dropped = set(noisy_runs(records)) | touched_runs(records) | cut_runs(records)
+    return [r for r in records if run_of(r) not in dropped]
 
 
 def unresolved(records):
-    """Targets with a round that stayed noisy however often it was repeated."""
-    settled = {run_of(r)[:2] for r in quiet(records)}
-    return {r["target"] for r in records if run_of(r)[:2] not in settled}
+    """Targets with a round that another process spoilt however often it was repeated."""
+    settled = {run_of(r)[:2] for r in usable(records)}
+    return {target for target, number, _ in noisy_runs(records) if (target, number) not in settled}
+
+
+def left(records, names, rounds):
+    """The rounds of each target that still lack a usable run."""
+    settled = {run_of(r)[:2] for r in usable(records)}
+    return [(name, number) for number in range(rounds) for name in names if (name, number) not in settled]
 
 
 def number(value):
@@ -68,22 +85,23 @@ def sampled_cells(records, metric):
     return cells
 
 
-def noise_cell(records):
-    if not any(r["metric"] == "load" for r in records):
-        return "未検証"
-    noisy = noisy_runs(records)
+def dropped_cell(records):
+    noisy, touched, cut = noisy_runs(records), touched_runs(records), cut_runs(records)
     worst = {}
     for process in (p for found in noisy.values() for p in found):
         worst[process["name"]] = max(worst.get(process["name"], 0), process["percent"])
     names = "、".join(f"{name} {percent:.0f}%" for name, percent in sorted(worst.items(), key=lambda item: -item[1]))
-    return f"{len(noisy)}（{names}）" if noisy else "0"
+    parts = [f"負荷 {len(noisy)}（{names}）"] if noisy else []
+    parts += [f"持ち主の入力 {len(touched)}"] if touched else []
+    parts += [f"途中で停止 {len(cut)}"] if cut else []
+    return "、".join(parts) or "0"
 
 
 def table(records):
-    """A noisy run counts for nothing but the last row. A target that never got a quiet one has no numbers."""
+    """A run that was spoilt from outside counts for nothing but the last row. A target that never got a quiet one has no numbers."""
     names = list(dict.fromkeys(r["target"] for r in records))
     hopeless = unresolved(records)
-    by_name = {name: [r for r in quiet(records) if r["target"] == name] for name in names}
+    by_name = {name: [r for r in usable(records) if r["target"] == name] for name in names}
     lines = ["| 項目 | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for metric, title in SINGLE:
         cells = [TOO_BUSY if name in hopeless else single_cell([r for r in by_name[name] if r["metric"] == metric]) for name in names]
@@ -92,7 +110,7 @@ def table(records):
         columns = [[TOO_BUSY] * 2 if name in hopeless else sampled_cells(by_name[name], metric) for name in names]
         for index, percent in enumerate(("p50", "p95")):
             lines.append(f"| {title} {percent} | " + " | ".join(cells[index] for cells in columns) + " |")
-    lines.append("| 負荷で外した回 | " + " | ".join(noise_cell([r for r in records if r["target"] == name]) for name in names) + " |")
+    lines.append("| 外した回 | " + " | ".join(dropped_cell([r for r in records if r["target"] == name]) for name in names) + " |")
     return "\n".join(lines)
 
 
