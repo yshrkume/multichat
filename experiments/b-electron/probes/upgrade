@@ -1,0 +1,40 @@
+#!/bin/sh
+# Electron の版を上げ下げして、Cookie、localStorage、IndexedDB が残るかを見る。.app は README のとおり先に作る。
+#   scripts/machine-lock measure -- experiments/b-electron/probes/upgrade
+# 窓は出さない。結果は ~/multichat-lab/b/runs/upgrade/<時刻>/results.tsv。
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+lab=$HOME/multichat-lab/b
+name=multichat-b-upgrade
+run=upgrade/$(date +%m%d-%H%M%S)
+out=$lab/runs/$run
+mkdir -p "$out"
+
+# step <データ> <fuse> <版> [書く印]
+step() {
+  n=$((n + 1))
+  config=$(jq -nc --arg label "$run/$1/$n" --arg data "$out/$1/data" --arg write "${4:-}" \
+    '{label: $label, dataDir: $data, hidden: true, timeout: 40, policy: "active", write: $write,
+      services: [{id: "s1", name: "S1", url: "http://s1.localhost:47520/"}, {id: "s2", name: "S2", url: "http://s2.localhost:47520/"}]}')
+  APP=$lab/upgrade/$2-$3/$name-darwin-arm64/$name.app "$here/run" upgrade "$config" >/dev/null
+  # 自分が書いた試験用の Cookie だけがある。値は出さず、形だけを見る。
+  form=$(sqlite3 "file:$out/$1/data/Partitions/s1/Cookies?mode=ro" "select group_concat(distinct iif(length(encrypted_value) = 0, '平文', substr(cast(encrypted_value as text), 1, 3))) from cookies")
+  jq -r --arg data "$1" --arg fuse "$2" --arg write "${4:-}" --arg form "$form" 'select(.event | test("^probe-(done|failed|timeout)$")) |
+    [$data, $fuse, .result.electron // .event, ([.result.stored[]?] | map("cookie=\(.cookies | map(split("=")[0]) | join(",")) local=\(.local | join(",")) idb=\(.idb | join(","))") | join(" / ")), $write, $form] | @tsv' \
+    "$out/$1/$n/events.jsonl" | tee -a "$out/results.tsv"
+}
+
+printf 'データ\tfuse\t開いた版\t前から残っていたもの（s1 / s2）\t書いた印\tCookie の形\n' | tee "$out/results.tsv"
+for fuse in on off; do
+  n=0 # 対照。エンジンの系列が同じ更新
+  step "patch-$fuse" "$fuse" 45.8.1 a
+  step "patch-$fuse" "$fuse" 45.8.2
+  n=0 # 本題。上げて、もう一度開いて、戻す
+  step "major-$fuse" "$fuse" 45.8.2 a
+  step "major-$fuse" "$fuse" 46.0.0-beta.8 b
+  step "major-$fuse" "$fuse" 46.0.0-beta.8
+  step "major-$fuse" "$fuse" 45.8.2
+done
+n=0 # 消えたときに、この探針が気づけるか。fuse を on から off に戻すと読めなくなるはず
+step lost on 45.8.2 a
+step lost off 45.8.2

@@ -58,3 +58,14 @@ scripts/machine-lock measure -- experiments/b-electron/probes/run crash         
 ```
 
 `contract` は `bench/serve` を使う。場所は環境変数 `SERVE` で渡す。出力は `~/multichat-lab/b/runs/<名前>/` に残る。
+
+### 版を上げたときにデータが残るか
+
+`probes/upgrade` は、版と fuse の違う .app を順に開き、前の版が書いた Cookie、localStorage、IndexedDB を読む。.app は名前を分けて、使う版と on、off の組だけ先に作る。
+
+```sh
+# 45.8.1、45.8.2、46.0.0-beta.8 のそれぞれで、COOKIE_ENCRYPTION=1（on）と 0（off）を作る。ZIP_DIR にはその版の zip と SHASUMS256.txt を置く
+scripts/machine-lock build -- env APP_NAME=multichat-b-upgrade ELECTRON_VERSION=46.0.0-beta.8 COOKIE_ENCRYPTION=1 \
+  ZIP_DIR=$HOME/multichat-lab/b/dist-46.0.0-beta.8 OUT=$HOME/multichat-lab/b/upgrade/on-46.0.0-beta.8 node experiments/b-electron/build.mjs
+scripts/machine-lock measure -- experiments/b-electron/probes/upgrade
+```

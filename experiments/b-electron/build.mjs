@@ -10,7 +10,7 @@ import { flipFuses, FuseV1Options as F, FuseVersion } from '@electron/fuses'
 import { sign } from '@electron/osx-sign'
 import { packager } from '@electron/packager'
 
-const ELECTRON = '45.8.2'
+const ELECTRON = process.env.ELECTRON_VERSION ?? '45.8.2'
 // アプリ名はキーチェーンの項目名にもなる。本物のログインに使う .app は、別の名前で作って鍵を分ける。
 const NAME = process.env.APP_NAME ?? 'multichat-proto-b'
 const ZIP_DIR = process.env.ZIP_DIR ?? path.join(homedir(), 'multichat-lab/b/dist')
