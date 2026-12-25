@@ -85,7 +85,7 @@ class BenchSettings(unittest.TestCase):
 
     def test_same_launch(self):
         paths = glob.glob(os.path.join(TARGETS, "ferdium-*.json")) + glob.glob(os.path.join(TARGETS, "chrome*.json"))
-        self.assertEqual(len(paths), 8)
+        self.assertEqual(len(paths), 6)
         for path in paths:
             with open(path) as file:
                 text = file.read()

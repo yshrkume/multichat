@@ -23,3 +23,45 @@ Ferdium 7.1.2、Ferdium 7.2.3、Chrome のタブを、持ち主の環境から�
 防げないもの: LaunchServices の一覧、通知の設定、Dock の「最近使った項目」に、専用の名前の項目が増える。持ち主の項目は変わらない。
 
 `build-ferdium` は公式の dmg の sha256 と公証を確かめてから、上の変更だけを加えて署名し直す。実行ファイルのコードと Electron は公式のままで、`app.asar` は上の表の呼び出しを同じ長さで書き換えただけ。変えた内容は `~/multichat-lab/ferdium-<版>/build.json` に残る。
+
+## 使い方
+
+```sh
+scripts/machine-lock build -- bench/targets/build-ferdium 7.1.2     # 先に公式の dmg を ~/multichat-lab/ferdium-7.1.2/ に置く
+bench/targets/owner-state save ~/multichat-lab/owner-state/before.json
+scripts/machine-lock measure -- bench/targets/target audit ferdium-7.1.2   # 初めての版だけ。持ち主のデータに触れたプロセスを殺す
+scripts/machine-lock measure -- bench/targets/target start ferdium-7.1.2 --policy active
+bench/targets/target stop ferdium-7.1.2
+bench/targets/owner-state diff ~/multichat-lab/owner-state/before.json ~/multichat-lab/owner-state/after.json
+```
+
+名前は `ferdium-7.1.2`、`ferdium-7.2.3`、`chrome`。データは `~/multichat-lab/<名前>/data/<test か real>/` に分かれる。
+5サービスの本文はどれも 1280×800 で、起動のたびに先頭のサービスが開く。切替は Cmd+1 から Cmd+5。
+
+計測は [bench/README.md](../README.md) の道具で行う。設定はこのフォルダの `ferdium-*.json` と `chrome*.json`。
+`prepare` が起動の前に毎回設定を書き直し、版が違えば止まる。計測では `--debug` を使わない。
+
+## 裏のサービスの3条件
+
+| 条件 | Ferdium | Chrome |
+|---|---|---|
+| `active` | 既定のまま。休止しない。裏のサービスも表示中として扱われ、タイマーは遅くならない | 裏のタブを遅くする仕組みを3つの起動引数で止める |
+| `throttled` | 使わないまま5分で破棄し、5分後に読み込み直す。これを繰り返す | 既定のまま。裏のタブのタイマーは1秒に1回になる |
+| `suspended` | 起動時は先頭だけを読み込む。裏に回って10秒たつと、10秒ごとの点検で破棄し、開くまで戻さない | 5つのタブを開いたあと、裏の4つを `chrome://discards` から破棄する |
+
+Ferdium には「遅くするだけ」の設定がない。`throttled` は休止と復帰を繰り返す形で代えていて、Chrome の `throttled` とは仕組みが違う。
+`bench/bench` の1回は最初の休止より先に終わり、`active` と同じ値になるので、設定を置いていない。`target start ferdium-7.1.2 --policy throttled` で起動し、`bench/bench memory <PID>` を時間をおいて何度か読む。
+Chrome の `suspended` は起動後の操作とデバッグ用のポートが要るので、`bench/bench` の設定はない。`target start chrome --policy suspended` のあと `bench/bench memory <PID>` で読む。
+
+## 自動更新
+
+Ferdium は3つの方法で止める。設定の `automaticUpdates: false`（レシピの更新も止まる）、`app-update.yml` の削除、公式と違う署名。
+起動のたびに版を照合し、違えば止まる。`target start` は `~/multichat-lab/<名前>/launches.jsonl` に、`bench/bench` は `records.jsonl` に版を残す。
+Chrome は持ち主と同じ `/Applications/Google Chrome.app` を使うので、版は持ち主の更新に従う。比べる計測の前後で版が同じことを記録で確かめる。
+
+## Chrome の注意
+
+- クラッシュ報告は `--user-data-dir` を付けても持ち主の既定のプロファイルに書かれる。`BREAKPAD_DUMP_LOCATION` で専用のデータに移す。
+- `--use-mock-keychain` で、キーチェーンの「Chrome Safe Storage」を読まない。
+- メモリセーバーは、版 159 の登録上の既定では無効。有効でも、破棄は最短で2時間後（積極的）、4時間後（中）、6時間後（控えめ）なので、短い計測には現れない。設定で無効にして条件を固定する。
+- **bundle identifier は持ち主の Chrome と同じ。** 持ち主の Chrome が動いていないあいだに計測用の Chrome を動かすと、ほかのアプリで開いたリンクが計測用の側に届きうる。`machine-lock measure` の下で動かし、終わったらすぐ止める。

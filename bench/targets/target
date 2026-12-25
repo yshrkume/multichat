@@ -53,10 +53,11 @@ CONTENT = (1280, 800)
 FERDIUM_FRAME = {"7.1.2": (68, 0), "7.2.3": (86, 12)}
 CHROME_FRAME = (0, 87)
 # Ferdium has no setting that only slows a hidden service, so "throttled" is its own middle
-# ground: hibernate after 5 minutes, wake 5 minutes later.
+# ground: hibernate after 5 minutes, wake 5 minutes later. A run of bench/bench ends before
+# the first of those, so it has no settings file for this one.
 FERDIUM_POLICIES = {
     "active": ({}, {"isHibernationEnabled": False}),
-    "throttled": ({"hibernationStrategy": "300", "wakeUpStrategy": "300"},
+    "throttled": ({"hibernationStrategy": "300", "wakeUpStrategy": "300", "hibernateOnStartup": False},
                   {"isHibernationEnabled": True, "isWakeUpEnabled": True}),
     "suspended": ({"hibernationStrategy": "10", "wakeUpStrategy": "0"},
                   {"isHibernationEnabled": True, "isWakeUpEnabled": False}),
@@ -119,6 +120,11 @@ def nested(value, *keys):
     for key in keys:
         value = value.setdefault(key, {})
     return value
+
+
+def service_id(url):
+    """Names the service's cookie folder in Ferdium, so it is the same in every version."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, url.split("?")[0]))
 
 
 class Target:
@@ -193,7 +199,11 @@ class Target:
         self.prepare(policy)
         version = self.version()
         pid = self.launch(policy, debug)
-        self.settle(policy)
+        try:
+            self.settle(policy)
+        except BaseException:
+            self.stop()
+            raise
         record = {"t": round(time.time() * 1000), "name": self.name, "version": version, "pid": pid, "policy": policy,
                   "services": self.services, "dataDir": self.data, **self.details()}
         with open(os.path.join(self.home, "launches.jsonl"), "a") as file:
@@ -273,6 +283,7 @@ class Ferdium(Target):
             "navigationBarBehaviour": "never",
             "hibernationStrategy": "300",
             "wakeUpStrategy": "300",
+            "hibernateOnStartup": True,
             **app_settings,
         }))
         width, height = CONTENT[0] + FERDIUM_FRAME[self.expected][0], CONTENT[1] + FERDIUM_FRAME[self.expected][1]
@@ -292,9 +303,8 @@ class Ferdium(Target):
                             **extra, **service_settings}
                 if recipe == "franz-custom-website":
                     settings["customUrl"] = url
-                # The id names the service's cookie folder, so it is the same in every version.
                 database.execute("INSERT INTO services (serviceId, name, recipeId, settings) VALUES (?, ?, ?, ?)",
-                                 (str(uuid.uuid5(uuid.NAMESPACE_URL, url.split("?")[0])), name, recipe, json.dumps(settings)))
+                                 (service_id(url), name, recipe, json.dumps(settings)))
 
     def log_in(self):
         """Choose "use Ferdium without an account" once and keep the window's state.
@@ -312,7 +322,10 @@ class Ferdium(Target):
                 self.stop()
                 sys.exit(f"target: {self.name} did not finish loading")
             time.sleep(0.5)
-        cdp.evaluate(page, f"localStorage.setItem('authToken', {json.dumps(LOCAL_TOKEN)})")
+        # Without the active service, a start with hibernation leaves even the first one asleep.
+        active = json.dumps({"activeService": service_id(self.list[0][2])})
+        cdp.evaluate(page, f"localStorage.setItem('authToken', {json.dumps(LOCAL_TOKEN)});"
+                           f"localStorage.setItem('service', {json.dumps(active)})")
         while not os.path.exists(os.path.join(self.data, "server.sqlite")):
             time.sleep(0.2)
         time.sleep(3)
@@ -370,7 +383,9 @@ class Chrome(Target):
                  all(cdp.evaluate(page, "document.readyState") == "complete" for page in tabs()), 60, "the tabs to load")
         first = next(page for page in tabs() if page["url"].startswith(urls[0]))
         tool = json.loads(cdp.request(number, "new?chrome://discards", "PUT"))
-        wait_for(lambda: cdp.evaluate(tool, "document.readyState") == "complete", 10, "chrome://discards")
+        # The empty page before it also counts as complete.
+        wait_for(lambda: cdp.evaluate(tool, "location.host + document.readyState") == "discardscomplete", 10,
+                 "chrome://discards")
         discarded = cdp.evaluate(tool, f"{DISCARD_HIDDEN}({json.dumps(first['url'])})")
         cdp.request(number, f"activate/{first['id']}")
         cdp.request(number, f"close/{tool['id']}")
