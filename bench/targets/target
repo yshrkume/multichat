@@ -37,7 +37,7 @@ import uuid
 
 import cdp
 import owner
-from common import LAB, RELEASES, ferdium_app
+from common import LAB, RELEASES, ferdium_app, slack_team
 
 CHROME = "/Applications/Google Chrome.app"
 REPORTS = os.path.expanduser("~/Library/Logs/DiagnosticReports")
@@ -45,7 +45,7 @@ NAMES = [f"ferdium-{version}" for version in RELEASES] + ["chrome"]
 SERVICES = {
     "test": [(f"S{n}", "franz-custom-website", f"http://s{n}.localhost:47100/", {}) for n in range(1, 6)],
     "real": [
-        ("Slack", "slack", "https://app.slack.com/client", {"team": "app"}),
+        ("Slack", "slack", "https://app.slack.com/client", {"team": slack_team()}),
         ("Gmail", "gmail", "https://mail.google.com", {}),
         ("Chatwork", "chatwork", "https://www.chatwork.com/login.php", {}),
         ("Discord", "discord", "https://discord.com/app", {}),
