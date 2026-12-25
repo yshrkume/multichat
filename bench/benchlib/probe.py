@@ -29,7 +29,8 @@ def build():
 
 class Probe:
     def __init__(self):
-        self.process = subprocess.Popen([build()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        # Its own session, because Ctrl-C would kill it before the run that needs it to clean up.
+        self.process = subprocess.Popen([build()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
 
     def __enter__(self):
         return self

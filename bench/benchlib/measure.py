@@ -187,10 +187,12 @@ class Run:
         self.check_session()
         self.bring_to_front()
         try:
-            return self.timed_switch(index, timeout)
-        finally:
-            # A covered window is the better reason, so it replaces whatever the switch raised.
-            self.check_view()
+            result = self.timed_switch(index, timeout)
+        except Failed:
+            self.check_view()  # A covered window is the better reason.
+            raise
+        self.check_view()
+        return result
 
     def timed_switch(self, index, timeout):
         """Returns every way of reading the same frames."""
@@ -441,6 +443,8 @@ def measure(probe, target, recorder, mock, options, session):
             recorder.write(name, error=str(error))
         finished = True
     finally:
+        # Without the probe, every step failed for a reason that has nothing to do with the app.
+        finished = finished and probe.process.poll() is None
         with contextlib.suppress(Failed):
             probe.call("unwatch")
         run.load.sample(now=True)

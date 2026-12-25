@@ -23,7 +23,7 @@ class Mock:
 
     def __enter__(self):
         self.process = subprocess.Popen([sys.executable, os.path.join(BENCH, "serve"), "--port", str(self.port), "--log", self.log],
-                                        stderr=subprocess.PIPE, text=True)
+                                        stderr=subprocess.PIPE, text=True, start_new_session=True)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
