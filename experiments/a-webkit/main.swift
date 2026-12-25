@@ -19,6 +19,8 @@ struct Config: Decodable {
     let quiet: Bool?        // passive notifications: Notification Center only, no banner
     let control: Bool?      // listen on <dataDir>/control.sock
     let activity: Bool?     // hold ProcessInfo.beginActivity for the whole run
+    let beaconAlpha: Double?
+    let openDir: String?    // folder the open panel starts in
 }
 
 func now() -> Double { Date().timeIntervalSince1970 * 1000 }
@@ -154,7 +156,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
         // The public callback carries no reason (crash, memory limit, kill).
         log.write("gone", ["service": service.id, "reason": "unknown"])
         recovering = true
-        w.reload()
+        w.reload()   // no retry limit: a page that crashes on load would loop
     }
 
     func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -191,7 +193,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
         let blank = url == nil || url!.absoluteString.isEmpty || url!.scheme == "about"
         if !blank, url!.host != home {
             log.write("external", ["service": service.id, "url": url!.absoluteString])
-            if config.external != "log" { NSWorkspace.shared.open(url!) }
+            if config.external != "log", ["http", "https", "mailto"].contains(url!.scheme) { NSWorkspace.shared.open(url!) }
             return nil
         }
         let size = NSSize(width: f.width?.doubleValue ?? 800, height: f.height?.doubleValue ?? 600)
@@ -219,6 +221,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHa
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = p.allowsMultipleSelection
         panel.canChooseDirectories = p.allowsDirectories
+        if let dir = config.openDir { panel.directoryURL = URL(fileURLWithPath: dir) }
         log.write("openPanel", ["service": service.id])
         panel.beginSheetModal(for: w.window!) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
@@ -302,7 +305,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
     }
 
     func windowDidChangeOcclusionState(_: Notification) {
-        log.write("occlusion", ["visible": window.occlusionState.contains(.visible)])
+        let visible = window.occlusionState.contains(.visible)
+        log.write("occlusion", ["visible": visible])
+        // The selected page is starved too once nobody can see the window.
+        guard config.policy == "active", tabs.indices.contains(selected), let web = tabs[selected].web else { return }
+        if visible { show(web) } else { hide(web, tabs[selected]) }
     }
 
     @objc func pick(_ item: NSMenuItem) { select(item.tag) }
@@ -314,17 +321,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         let web = next.open()
         let old = tabs.indices.contains(selected) ? tabs[selected] : nil
         selected = index
-        web.isHidden = false
-        web.frame = window.contentView!.bounds
-        window.contentView!.addSubview(web, positioned: .above, relativeTo: nil)
-        window.makeFirstResponder(web)
+        show(web)
         if let old, let oldWeb = old.web {
             if config.policy == "suspended" { old.discard() } else { hide(oldWeb, old) }
         }
     }
 
+    func show(_ web: WKWebView) {
+        web.isHidden = false
+        web.frame = window.contentView!.bounds
+        window.contentView!.addSubview(web, positioned: .above, relativeTo: nil)
+        window.makeFirstResponder(web)
+    }
+
     func hide(_ web: WKWebView, _ tab: Tab) {
-        switch tab.service.hide ?? "detach" {
+        // Measured: a page WebKit considers hidden drops to background priority whatever its
+        // scheduling policy, and starves when the CPU is busy. So "active" keeps pages visible.
+        switch tab.service.hide ?? (config.policy == "active" ? "beacon" : "detach") {
         case "hidden":
             window.contentView!.addSubview(web, positioned: .below, relativeTo: nil)
             web.isHidden = true
@@ -347,6 +360,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         w.level = .statusBar
         w.canHide = false
         w.ignoresMouseEvents = true
+        w.alphaValue = config.beaconAlpha ?? 1
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         return w
     }()
@@ -445,6 +459,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
                 w.backgroundColor = .darkGray
                 w.orderFront(nil)
                 cover = w
+            case "right": window.setFrameOrigin(NSPoint(x: window.screen!.frame.maxX - window.frame.width, y: window.frame.minY))
             case "uncover": cover?.close(); cover = nil
             default: window.makeKeyAndOrderFront(nil); NSApp.activate()
             }
@@ -464,6 +479,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
                 try! png.write(to: URL(fileURLWithPath: path))
                 reply(["ok": true])
             }
+        case "click":   // web content coordinates, origin top left; enters at NSApp's event queue
+            let p = NSPoint(x: Double(r["x"] as? String ?? "")!, y: window.contentView!.bounds.height - Double(r["y"] as? String ?? "")!)
+            for (type, delay) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseUp, 0.06)] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    NSApp.postEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: self.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+                }
+            }
+            reply(["ok": true])
         case "ime":
             let context = (window.firstResponder as? NSView)?.inputContext
             let before = context?.selectedKeyboardInputSource ?? ""
@@ -480,6 +503,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
             UNUserNotificationCenter.current().getNotificationSettings { s in
                 reply(["authorization": s.authorizationStatus.rawValue, "alert": s.alertSetting.rawValue, "style": s.alertStyle.rawValue, "center": s.notificationCenterSetting.rawValue])
             }
+        case "quit":
+            reply(["ok": true])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
         case "stores":
             WKWebsiteDataStore.fetchAllDataStoreIdentifiers { reply(["ids": $0.map(\.uuidString)]) }
         default: reply(["error": "unknown command"])

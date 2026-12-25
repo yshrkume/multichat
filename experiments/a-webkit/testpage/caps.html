@@ -5,6 +5,7 @@
 <input type="file" id="file" multiple>
 <button id="save">blob save</button><a id="dl" href="/file">server attachment</a>
 <button id="pop">window.open same site</button><button id="blank">window.open about:blank</button>
+<button id="push">window.pushManager.subscribe</button>
 <a id="ext" href="https://example.com/" target="_blank">external link</a>
 <pre id="out"></pre>
 <script>
@@ -31,5 +32,12 @@ file.onchange = async () => say({ files: await Promise.all([...file.files].map(a
 save.onclick = () => Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob(["blob の保存\n"])), download: "blob保存.txt" }).click();
 pop.onclick = () => { const w = open("/caps?popup", "p", "width=500,height=400"); say({ popup: !!w, opener: true }); };
 blank.onclick = () => { const w = open("", "b", "width=500,height=400"); if (w) { w.document.write("<title>blank</title>書き込めた"); say({ blank: w.document.body.textContent }); } else say({ blank: null }); };
+// The key exists before the click: awaiting inside the handler would use up the user gesture.
+let pushKey;
+crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]).then((k) => crypto.subtle.exportKey("raw", k.publicKey)).then((k) => pushKey = k);
+push.onclick = async () => {
+  try { say({ push: new URL((await window.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKey })).endpoint).host }); }
+  catch (x) { say({ push: `${x.name}: ${x.message}` }); }
+};
 if (location.search === "?popup") { say({ opener: !!window.opener }); window.opener?.say({ fromPopup: true }); }
 </script>

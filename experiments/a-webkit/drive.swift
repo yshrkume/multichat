@@ -1,6 +1,6 @@
-// Real input for prototype A, limited to one process.
+// Keyboard input for prototype A, limited to one process. Mouse events sent this way never
+// reach a window, so clicks go through the app's own "click" control command.
 //
-//   drive click <pid> <x> <y>        screen point, origin top left; refuses if another app is on top there
 //   drive key <pid> <keycode> [cmd|shift ...]
 //   drive windows <pid>              on-screen windows of that process
 import AppKit
@@ -15,18 +15,6 @@ case "windows":
     for w in windows where w[kCGWindowOwnerPID as String] as? pid_t == pid {
         print(w[kCGWindowNumber as String]!, "layer", w[kCGWindowLayer as String]!, rect(w), w[kCGWindowName as String] ?? "")
     }
-case "click":
-    let p = CGPoint(x: Double(a[3])!, y: Double(a[4])!)
-    let top = windows.first { rect($0).contains(p) && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
-    guard top?[kCGWindowOwnerPID as String] as? pid_t == pid else {
-        print("refused: top window belongs to", top?[kCGWindowOwnerName as String] ?? "nobody"); exit(1)
-    }
-    let back = CGEvent(source: nil)!.location
-    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap)
-        usleep(60_000)
-    }
-    CGWarpMouseCursorPosition(back)
 case "key":
     var flags: CGEventFlags = []
     if a.contains("cmd") { flags.insert(.maskCommand) }
