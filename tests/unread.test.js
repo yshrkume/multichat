@@ -26,7 +26,10 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one' } = 
     querySelector: () => null,
     elementFromPoint: () => layout.push('layout')
   }
-  const world = { Notification, ServiceWorkerRegistration, Navigator, location, origin: location.origin }
+  class WebSocket {
+    addEventListener(name, fn) { this[name] = fn }
+  }
+  const world = { WebSocket, Notification, ServiceWorkerRegistration, Navigator, location, origin: location.origin }
   world.self = world.window = world
   world.top = frame ? { location } : world
   const electron = {
@@ -43,6 +46,9 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one' } = 
   const file = worker ? 'sw-preload.js' : 'service-preload.js'
   vm.runInNewContext(readFileSync(join(__dirname, '..', 'app', file), 'utf8'), {
     require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id] },
+    navigator: { onLine: true },
+    setTimeout(fn) { events.timeout = fn; return fn },
+    clearTimeout(fn) { if (events.timeout === fn) delete events.timeout },
     self: world, top: world.top, location, window: { addEventListener: on }, document, performance,
     navigation: { addEventListener: on },
     MutationObserver: class {
@@ -62,7 +68,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one' } = 
 const discord = 'https://discord.com/channels/@me'
 for (const [kind, url, cases] of [
   ['slack', 'https://app.slack.com/client/T1', [
-    ['general (Channel) - Team 24 - Slack', 0], ['general - Team 24 - 2 new items - Slack', 2],
+    ['2026-goals - Team - Slack', 0], ['general (Channel) - Team 24 - Slack', 0], ['general - Team 24 - 2 new items - Slack', 2],
     ['* general - Team - Slack', null], ['(1) general - Team - Slack', 1], ['general - 23 件 - Slack', 23]
   ]],
   ['gmail', 'https://mail.google.com/mail/u/0/', [
@@ -166,4 +172,20 @@ test('オンライン復帰を報告し、隠れているサービス本体だ�
   const frame = page('discord', discord, 'Discord', { frame: true })
   assert.equal(frame.events.trim, undefined)
   assert.deepEqual(frame.sent, [])
+})
+
+test('異常切断後に自力で再接続したページは読み直さない', () => {
+  const p = page('discord', discord, 'Discord')
+  const first = new p.world.WebSocket()
+  first.open({ isTrusted: true })
+  first.close({ isTrusted: true, wasClean: false })
+  p.events.resume()
+  assert.ok(p.events.timeout)
+  const replacement = new p.world.WebSocket()
+  replacement.open({ isTrusted: true })
+  assert.equal(p.events.timeout, undefined)
+  replacement.close({ isTrusted: true, wasClean: false })
+  p.events.online({ isTrusted: true })
+  p.events.timeout()
+  assert.deepEqual(p.sent, [['unread', 0], ['online'], ['disconnected']])
 })

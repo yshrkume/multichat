@@ -16,13 +16,15 @@ function count(text) {
 function chat(title, plain) {
   const prefix = /^(?:\(([^)]+)\)|\[([^\]]+)\])/.exec(title)
   if (prefix) return count(prefix[1] ?? prefix[2])
-  if (/^[*!•]|^\d|\d[\d,]*\+?\s*(?:unread|new |件)/i.test(title)) return null
+  if (/^[*!•]|^\d+(?:\s|$)|\d[\d,]*\+?\s*(?:unread|new |件)/i.test(title)) return null
   return plain.test(title) ? 0 : null
 }
 
 function slack(title) {
   const suffix = /(?:^| - )([\d,]+)\s*(?:new items?|件)(?: - Slack)?$/i.exec(title)
-  return suffix ? count(suffix[1]) : chat(title, /(?:^| - )Slack$/)
+  if (suffix) return count(suffix[1])
+  if (/^\d+[-_a-z].* - Slack$/i.test(title)) return 0
+  return chat(title, /(?:^| - )Slack$/)
 }
 
 let inboxObserver
@@ -57,7 +59,7 @@ function atHome() {
 }
 
 // この関数はページ側で実行される。IPC 自体や送信先を選べる関数は渡さない。
-function install(id, notify, clicked, badge) {
+function install(id, notify, clicked, badge, connection) {
   const undo = []
   function replace(object, key, make) {
     const original = object && Object.getOwnPropertyDescriptor(object, key)
@@ -68,6 +70,24 @@ function install(id, notify, clicked, badge) {
       if (object[key] === value) Object.defineProperty(object, key, original)
     })
   }
+
+  // 接続先や内容は渡さず、確立済みの接続がすべて異常終了したときだけ知らせる。
+  let open = 0
+  let active = true
+  undo.push(() => { active = false })
+  replace(window, 'WebSocket', Original => new Proxy(Original, {
+    construct(target, args, newTarget) {
+      const socket = Reflect.construct(target, args, newTarget)
+      socket.addEventListener('open', event => {
+        if (!active || !event.isTrusted) return
+        if (++open === 1) connection(true)
+        socket.addEventListener('close', event => {
+          if (active && event.isTrusted && --open === 0 && !event.wasClean) connection(false)
+        })
+      })
+      return socket
+    }
+  }))
 
   // Electron は同じ origin の別アカウントでも tag が同じだと先の通知を消す。
   replace(window, 'Notification', Original => new Proxy(Original, {
@@ -100,6 +120,16 @@ function report(n) {
   ipcRenderer.send('unread', value)
 }
 
+let disconnected = false
+let recoveryUntil = 0
+let checkConnection
+function verifyConnection() {
+  clearTimeout(checkConnection)
+  checkConnection = setTimeout(() => {
+    if (disconnected && atHome() && navigator.onLine) ipcRenderer.send('disconnected')
+  }, 20000)
+}
+
 let undo
 let fromTitle
 function update() {
@@ -113,6 +143,8 @@ function update() {
 function check() {
   if (!atHome()) {
     if (undo) {
+      clearTimeout(checkConnection)
+      disconnected = false
       undo()
       inboxObserver?.disconnect()
       undo = undefined
@@ -131,6 +163,12 @@ function check() {
         if (!atHome() || self !== top) return
         fromTitle = read(document.title.trim())
         report(n ?? (fromTitle || null))
+      },
+      connected => {
+        if (self !== top || !atHome()) return
+        disconnected = !connected
+        if (connected) clearTimeout(checkConnection)
+        else if (Date.now() < recoveryUntil) verifyConnection()
       }
     ]
   })
@@ -152,7 +190,16 @@ if (self.origin === origin) {
 }
 
 if (self === top) {
-  window.addEventListener('online', event => { if (event.isTrusted) ipcRenderer.send('online') })
+  function resume() {
+    recoveryUntil = Date.now() + 30000
+    if (disconnected) verifyConnection()
+  }
+  window.addEventListener('online', event => {
+    if (!event.isTrusted) return
+    ipcRenderer.send('online')
+    resume()
+  })
+  ipcRenderer.on('resume', resume)
   ipcRenderer.on('trim', (_event, layout) => {
     if (!document.hidden || !atHome()) return
     const start = performance.now()

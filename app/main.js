@@ -195,6 +195,9 @@ function openService(item) {
   wc.ipc.on('online', event => {
     if (event.senderFrame === wc.mainFrame && service.retry) reload(service)
   })
+  wc.ipc.on('disconnected', event => {
+    if (event.senderFrame === wc.mainFrame && wc.mainFrame.origin === origin) reload(service)
+  })
   wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
     if (isMainFrame && code !== -3) retry(service)
   })
@@ -282,7 +285,9 @@ function start() {
   app.on('second-instance', showWindow)
   powerMonitor.on('resume', () => {
     for (const service of views.values()) {
-      if (service.retry || service.view.webContents.isCrashed()) reload(service)
+      const wc = service.view.webContents
+      if (service.retry || wc.isCrashed()) reload(service)
+      else wc.send('resume')
     }
   })
   ipcMain.on('action', action)

@@ -6,6 +6,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
+const http = require('node:http')
+const { createHash } = require('node:crypto')
 const [profile, evidence, pass] = process.argv.slice(-3)
 assert.equal(app.name, 'Multichat Verify')
 app.setPath('userData', profile)
@@ -77,6 +79,28 @@ async function run() {
   await click('[data-id=gmail] .service')
   await until('return to Gmail', async () => await selected() === 'gmail')
   console.log('PASS draft retained on resume signal, logout badge cleared, shortcut')
+  const server = http.createServer()
+  let socket
+  server.on('upgrade', (request, client) => {
+    socket = client
+    const accept = createHash('sha1').update(request.headers['sec-websocket-key'] +
+      '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    client.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  await gmail.executeJavaScript(`new Promise((resolve, reject) => {
+    window.socket = new WebSocket("ws://127.0.0.1:${server.address().port}/")
+    socket.onopen = () => resolve(true)
+    socket.onerror = () => reject(Error("loopback connection failed"))
+  })`)
+  const beforeLoss = await gmail.executeJavaScript('performance.timeOrigin')
+  socket.destroy()
+  server.close()
+  powerMonitor.emit('resume')
+  await until('stale connection recovery', () => gmail.executeJavaScript(
+    'performance.timeOrigin > ' + beforeLoss + ' && document.querySelector("h1")?.innerText === "mail.google.com"'
+  ), 60000)
+  console.log('PASS dropped loopback connection recovered after resume')
   const others = services().filter(w => w !== gmail).map(w => [w, w.getOSProcessId()])
   const start = Date.now()
   const gmailSession = gmail.session
