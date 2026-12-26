@@ -53,16 +53,17 @@ app.on('web-contents-created', (_event, wc) => {
     const index = state.items.findIndex(item => session.fromPartition('persist:' + item.id) === wc.session)
     pages.set(index, wc)
   })
-  if (policy === 'resident' || policy === 'cache') {
+  if (policy !== 'current') {
     const send = wc.send.bind(wc)
     wc.send = (channel, ...args) => {
       if (channel !== 'trim') return send(channel, ...args)
-      if (policy === 'cache') send('trim', false)
+      if (policy !== 'resident') send('trim', policy !== 'cache')
     }
   }
 })
 
 require('./main')
+if (policy === 'resident' || policy === 'previous') app.commandLine.appendSwitch('disable-background-timer-throttling')
 if (policy === 'timers' || policy === 'cache') app.commandLine.removeSwitch('disable-background-timer-throttling')
 
 const reply = data => console.log('DAILY ' + JSON.stringify(data))

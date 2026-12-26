@@ -2,7 +2,7 @@
 
 **7件を左の一覧に並べ、各行に短い表示名と対応する切替キー（⌘1〜7）を示す。** たとえば「Gmail 2」を「Gmail 個人」と名付け、6行目なら「⌘6」を添える。名前はアカウントに、キーは位置に結び付ける。手動で並べ替えたときだけ番号が変わる。着信や選択では動かさない。
 
-[現行の表示名](../../app/state.js#L73)の末尾は同じサービスの通し番号で、[切替キー](../../app/main.js#L96)は一覧の順で決まる。数字を取り違えやすいので、同じサービスを複数登録したときは、それぞれに別名を付けられるようにする。[未読数、取得不能、接続状態](../../app/sidebar.js#L54)は引き続き行ごとに示す。通知を待つ7件は自動休止させない。
+[現行の表示名](../../app/state.js#L103)の末尾は同じサービスの通し番号で、[切替キー](../../app/main.js#L87)は一覧の順で決まる。数字を取り違えやすいので、同じサービスを複数登録したときは、それぞれに別名を付けられるようにする。[未読数、取得不能、接続状態](../../app/sidebar.js#L75)は引き続き行ごとに示す。通知を待つ7件は自動休止させない。
 
 ## 複数のサービスをまとめる
 
@@ -23,7 +23,7 @@
 | [Arc](https://resources.arc.net/hc/en-us/articles/44412972248471-Arc-Sunset-Key-Dates-and-What-to-Expect)・Mac 版は2026年12月22日に終了 | よく使うタブを固定し、Spaces で用途を分けた。 | 固定枠が増えると縦幅を使う。7件はすべて固定し、Spaces の切替は省く。 |
 | [Zen Browser](https://docs.zen-browser.app/user-manual/workspaces)・[Mac 版あり](https://zen-browser.app/download/) | コンテナごとにログインを分離し、同じサイトを複数アカウントで使える。 | コンテナの選び間違いが起きうる。登録ごとの分離を維持し、切替時にコンテナを選ばせない。 |
 | [Slack](https://slack.com/help/articles/201374536-Slack-keyboard-shortcuts)・Mac デスクトップ版 | ワークスペースを ⌘＋数字で選ぶ。アイコンにポインタを置くと番号が分かる。 | ホバーだけではキーボード操作中に番号を探しにくい。行にキーを常時示す。 |
-| [Ghostty](https://ghostty.org/docs/config/keybind/reference#goto_tab)・[Mac 版あり](https://ghostty.org/download) | `goto_tab` で位置を直接指定できる。タブ数を超えたら末尾を開く。 | 押し間違いで別アカウントに移る。位置指定は採用し、7件時の ⌘8・⌘9 は[現行どおり](../../app/main.js#L178)何もしない。 |
+| [Ghostty](https://ghostty.org/docs/config/keybind/reference#goto_tab)・[Mac 版あり](https://ghostty.org/download) | `goto_tab` で位置を直接指定できる。タブ数を超えたら末尾を開く。 | 押し間違いで別アカウントに移る。位置指定は採用し、7件時の ⌘8・⌘9 は[現行どおり](../../app/main.js#L222)何もしない。 |
 | [Rex](https://www.superlogical.com/rex/docs/reference/mac-settings)・[Superlogical の Mac 版](https://www.superlogical.com/rex/download) | タブに処理の進捗や要対応の印を出し、Dock に要確認のタブ数を示す。 | 要対応の行数と未読件数は単位が違う。障害は行に明記し、Dock の未読合計に加えない。 |
 | [Superhuman Mail](https://help.superhuman.com/hc/en-us/articles/46005619081101-Default-Split-Inbox)・[Mac 版あり](https://help.superhuman.com/hc/en-us/articles/46005778798605-Download-Superhuman-Mail) | 受信箱を優先度や相手で分け、各見出しに会話の総数を添える。 | 総数を未読数と誤認しうる。行の右端には未読件数だけを出す。 |
 | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/sidebars)・公開指針 | サイドバーで主要な場所を行き来できる。階層は原則2段までとし、非表示も検討するよう勧める。 | 一覧は本文の幅を使う。7件は1段で見渡せる構成を優先する。 |

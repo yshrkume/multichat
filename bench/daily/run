@@ -17,7 +17,7 @@ if [ -f "release/dist/$archive" ]; then cp "release/dist/$archive" "$tmp/release
 scripts/machine-lock build -- "$tmp/release/run" build --verify >"$out/build.log" 2>&1
 export PYTHONPATH="$PWD/bench"
 scripts/machine-lock build -- python3 -c 'from benchlib.probe import build; build()'
-if [ "$#" -eq 0 ]; then set -- current resident timers cache; fi
+if [ "$#" -eq 0 ]; then set -- previous resident timers current; fi
 for count in 7 12; do
   for policy do
     scripts/machine-lock measure -- python3 bench/daily/measure.py "$tmp" "$out" "$count" "$policy"

@@ -127,6 +127,8 @@ test('受信トレイの遅延表示、件数の更新、行の差し替え、�
   let link = { getAttribute: () => null, textContent: 'Inbox', closest: () => ({ querySelector: () => badge }) }
   p.document.querySelector = () => link
   p.events.navigation()
+  assert.equal(p.events.navigation, undefined)
+  p.events.timeout()
   badge.textContent = '3'
   p.events.navigation()
   badge = null
@@ -147,6 +149,7 @@ test('Slack で印しかないときは未読一覧の明示された総数だ�
   let label = '3 unread messages'
   p.document.querySelector = () => ({ getAttribute: () => label })
   p.events.navigation()
+  p.events.timeout()
   label = '未読メッセージ 2 件'
   p.events.navigation()
   label = '99+ unread messages'

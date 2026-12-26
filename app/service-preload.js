@@ -25,9 +25,15 @@ function chat(title, plain) {
 // ナビゲーションは題名より遅れて現れ、SPA 内の移動で差し替わる。
 // 見つかったらその行と祖先の直下だけを監視し、本文の更新は追わない。
 let navigationObserver
+let lookup
 function watchRow(row, attributes) {
   if (!document.body) return
-  navigationObserver ??= new MutationObserver(update)
+  clearTimeout(lookup)
+  navigationObserver = new MutationObserver(row ? update : () => {
+    // リンクがない間は、本文の更新ごとに画面全体を検索しない。
+    navigationObserver.disconnect()
+    lookup = setTimeout(update, 500)
+  })
   navigationObserver.observe(row ?? document.body, {
     childList: true, subtree: true, characterData: !!row, attributeFilter: attributes
   })
@@ -224,6 +230,7 @@ function check() {
       clearTimeout(checkConnection)
       disconnected = false
       hooks.undo()
+      clearTimeout(lookup)
       navigationObserver?.disconnect()
       hooks = undefined
       fromTitle = undefined

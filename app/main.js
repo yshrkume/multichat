@@ -14,7 +14,6 @@ const sidebarWidth = () => state.compact ? 64 : 216
 const dir = app.getPath('userData')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 app.commandLine.appendSwitch('disable-gpu-rasterization')
-app.commandLine.appendSwitch('disable-background-timer-throttling')
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
 
 let win
@@ -58,7 +57,7 @@ function trimLater(service) {
   clearTimeout(service.trim)
   service.trim = setTimeout(() => {
     const wc = service.view.webContents
-    if (!wc.isDestroyed() && !wc.isCrashed() && service.id !== state.active) wc.send('trim', true)
+    if (!wc.isDestroyed() && !wc.isCrashed() && service.id !== state.active) wc.send('trim', false)
   }, 10000)
 }
 
@@ -189,10 +188,12 @@ function openService(item) {
   const { kind, id } = item
   const { origin } = services[kind]
   const ses = session.fromPartition(`persist:${id}`)
-  ses.setPermissionCheckHandler((_wc, permission, source) => allowed(origin, permission, source))
+  const permit = (permission, source) =>
+    !(permission === 'notifications' && item.muted) && allowed(origin, permission, source)
+  ses.setPermissionCheckHandler((_wc, permission, source) => permit(permission, source))
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const source = details.securityOrigin ?? (details.isMainFrame ? wc?.mainFrame.origin : details.requestingUrl)
-    callback(!(permission === 'notifications' && item.muted) && allowed(origin, permission, source))
+    callback(permit(permission, source))
   })
   ses.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true })
   notifications(ses, origin, () => select(id), () => !!item.muted)

@@ -111,7 +111,7 @@ def measure(probe, session, app, launched, count, log):
 
 def main(tmp, out, size, policy):
     assert os.environ["MULTICHAT_LOCK"] == "measure"
-    assert policy in ("current", "resident", "timers", "cache")
+    assert policy in ("current", "previous", "resident", "timers", "cache")
     binary = tmp + "/release/dist/Multichat Verify.app/Contents/MacOS/Multichat Verify"
     profile = Path(tempfile.mkdtemp(dir=tmp))
     (profile / "fixture.json").write_text(json.dumps(dict(colors=COLORS)))
