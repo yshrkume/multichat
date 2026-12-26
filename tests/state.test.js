@@ -85,3 +85,27 @@ test('通知と通話は本体の origin に限る', () => {
   }
   assert.equal(allowed(origin, 'openExternal', origin), false)
 })
+
+test('7件の名前とミュート、幅を破損後も復元し、別アカウントに適用しない', t => {
+  const { rename } = require('../app/state')
+  const dir = profile(t)
+  const state = load(dir)
+  add(state, 'slack')
+  const mail = add(state, 'gmail')
+  assert.ok(rename(mail, '  仕事用  '))
+  assert.equal(rename(mail, '\u202eabc'), false)
+  assert.equal(rename(mail, 'x'.repeat(41)), false)
+  mail.muted = true
+  state.active = mail.id
+  state.compact = true
+  save(dir, state)
+  for (const bad of ['', 'null', '{', '{"items":[]}']) {
+    fs.writeFileSync(path.join(dir, 'state.json'), bad)
+    const restored = load(dir)
+    assert.deepEqual(restored, state)
+    assert.equal(label(restored.items[6]), '仕事用')
+    assert.equal(label(restored.items[1]), 'Gmail')
+    rename(restored.items[6], '')
+    assert.equal(label(restored.items[6]), 'Gmail 2')
+  }
+})

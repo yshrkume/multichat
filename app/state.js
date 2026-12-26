@@ -16,14 +16,32 @@ function read(dir, file) {
   }
 }
 
-function load(dir) {
-  let saved
-  try {
-    saved = JSON.parse(read(dir, 'state.json') || '{}')
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error
-    fs.renameSync(path.join(dir, 'state.json'), path.join(dir, `state-${Date.now()}.invalid`))
+function restore(dir) {
+  for (const name of ['state.json', 'state.backup.json']) {
+    const file = path.join(dir, name)
+    if (!fs.existsSync(file)) continue
+    try {
+      const saved = JSON.parse(read(dir, name))
+      if (Array.isArray(saved?.items) && saved.items.length) return saved
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+    }
+    fs.renameSync(file, file + '.' + randomUUID() + '.invalid')
   }
+  return {}
+}
+
+function rename(item, value) {
+  if (typeof value !== 'string') return false
+  const name = value.trim().normalize()
+  if (Array.from(name).length > 40 || /[\p{Cc}\p{Bidi_Control}]/u.test(name)) return false
+  if (name) item.name = name
+  else delete item.name
+  return true
+}
+
+function load(dir) {
+  const saved = restore(dir)
   const items = []
   const ids = new Set()
   for (const item of Array.isArray(saved?.items) ? saved.items : []) {
@@ -33,6 +51,9 @@ function load(dir) {
     else if (typeof id === 'string' && uuid.test(id) && Number.isSafeInteger(number) && number >= 2) {
       items.push({ id, kind, number, workspace: kind === 'slack' ? workspaceName(workspace) : '' })
     } else continue
+    const restored = items.at(-1)
+    rename(restored, item.name)
+    if (item.muted === true) restored.muted = true
     ids.add(id)
   }
   for (const kind of Object.keys(services)) {
@@ -43,13 +64,16 @@ function load(dir) {
   const { x, y, width, height } = saved?.bounds ?? {}
   const bounds = [x, y, width, height].every(Number.isSafeInteger) && width > 0 && height > 0
     ? { x, y, width, height } : undefined
-  return { items, active, bounds }
+  return { items, active, bounds, compact: saved.compact === true }
 }
 
 function save(dir, state) {
-  const file = path.join(dir, 'state.json')
-  fs.writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600 })
-  fs.renameSync(file + '.new', file)
+  const contents = JSON.stringify(state)
+  for (const name of ['state.json', 'state.backup.json']) {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file + '.new', contents, { mode: 0o600, flush: true })
+    fs.renameSync(file + '.new', file)
+  }
 }
 
 function add(state, kind, workspace) {
@@ -70,9 +94,10 @@ function move(state, id, to) {
   return true
 }
 
-function label({ kind, number }) {
+function label({ kind, number, name: custom }) {
+  if (custom) return custom
   const name = services[kind].label
   return number ? `${name} ${number}` : name
 }
 
-module.exports = { load, save, add, move, label }
+module.exports = { load, save, add, move, label, rename }
