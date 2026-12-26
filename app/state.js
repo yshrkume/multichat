@@ -46,6 +46,20 @@ function rename(item, value) {
   return true
 }
 
+// アイコンの背景。Chatwork と Discord だけは、サービスの色も選べる。
+function tones(kind) {
+  return ['chatwork', 'discord'].includes(kind) ? ['brand', 'white', 'black'] : ['white', 'black']
+}
+
+function paint(item, tone) {
+  if (tones(item.kind).includes(tone)) item.tone = tone
+}
+
+// 選んでいなければ、同じサービスの2つ目、4つ目を黒にする。
+function toneOf({ kind, number = 1, tone }) {
+  return tone ?? (number % 2 ? tones(kind)[0] : 'black')
+}
+
 function load(dir) {
   const saved = restore(dir)
   const items = []
@@ -60,6 +74,7 @@ function load(dir) {
     const restored = items.at(-1)
     rename(restored, item.name)
     if (item.muted === true) restored.muted = true
+    paint(restored, item.tone)
     ids.add(id)
   }
   for (const kind of Object.keys(services)) {
@@ -70,7 +85,7 @@ function load(dir) {
   const { x, y, width, height } = saved?.bounds ?? {}
   const bounds = [x, y, width, height].every(Number.isSafeInteger) && width > 0 && height > 0
     ? { x, y, width, height } : undefined
-  const state = { items, active, bounds, compact: saved.compact === true }
+  const state = { items, active, bounds }
   const now = Date.now()
   if (Number.isSafeInteger(saved.pauseUntil) && saved.pauseUntil > now && saved.pauseUntil <= now + 4 * 3600000) {
     state.pauseUntil = saved.pauseUntil
@@ -111,4 +126,4 @@ function label({ kind, number, name: custom }) {
   return number ? `${name} ${number}` : name
 }
 
-module.exports = { load, save, add, move, label, rename }
+module.exports = { load, save, add, move, label, rename, tones, paint, toneOf }

@@ -7,5 +7,8 @@ contextBridge.exposeInMainWorld('sidebar', {
   onSearch: callback => {
     ipcRenderer.on('search', () => callback())
   },
+  onRename: callback => {
+    ipcRenderer.on('rename', (_event, id) => callback(id))
+  },
   action: message => ipcRenderer.send('action', message),
 })
