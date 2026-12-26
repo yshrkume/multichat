@@ -1,14 +1,17 @@
 #!/bin/bash
-# usage: scripts/check-cask audit | install
+# usage: scripts/check-cask audit | install | upgrade
 # install opens, reinstalls and removes the cask with Homebrew, as a user would.
-# This quits Multichat and replaces the installed copy, so it runs only on a hosted runner.
+# upgrade starts from the version before this one.
+# Both quit Multichat and replace the installed copy, so they run only on a hosted runner.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "check-cask: runs only in GitHub Actions" >&2; exit 2; }
 export HOMEBREW_NO_AUTO_UPDATE=1
 cask=yshrkume/multichat/multichat
 app=/Applications/Multichat.app
-version=$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/multichat.rb)
+version_of() { sed -n 's/^  version "\(.*\)"$/\1/p' "$1/Casks/multichat.rb"; }
+newest=$(version_of .)
+version=$newest
 
 # A renderer starts only once the window has loaded a page.
 running() { pgrep -f "^$app/Contents/Frameworks/Multichat Helper \(Renderer\)" >/dev/null; }
@@ -36,6 +39,26 @@ brew trust --cask "$cask"
 if [ "${1:-}" = audit ]; then
   brew style "$cask"
   brew audit --cask --online "$cask"
+  exit
+fi
+
+if [ "${1:-}" = upgrade ]; then
+  clone=$(brew --repository yshrkume/multichat)
+  for commit in $(git -C "$clone" log --format=%H -- Casks/multichat.rb); do
+    git -C "$clone" show "$commit:Casks/multichat.rb" >"$clone/Casks/multichat.rb"
+    version=$(version_of "$clone")
+    if [ "$version" != "$newest" ]; then break; fi
+  done
+  [ "$version" != "$newest" ] || { echo "check-cask: found no earlier version" >&2; exit 1; }
+  before=$version
+  brew install --cask "$cask"
+  opens
+  git -C "$clone" checkout -q -- Casks/multichat.rb
+  brew upgrade --cask "$cask"
+  wait_for stopped
+  version=$newest
+  opens
+  echo "PASS upgrade $before to $version quits the running app and opens again"
   exit
 fi
 
