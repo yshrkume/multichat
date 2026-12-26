@@ -173,7 +173,8 @@ class Install(unittest.TestCase):
             rename(*args)
             raise KeyboardInterrupt()
 
-        with patch.object(run, "rename", interrupt), self.assertRaises(KeyboardInterrupt):
+        with patch.object(run, "rename", interrupt), patch("sys.stderr", new_callable=io.StringIO) as error, \
+                self.assertRaises(KeyboardInterrupt):
             run.install(False, False)
         saved, = self.backup.parent.glob("*/Multichat.app")
         self.assertEqual(self.version(saved), "2")

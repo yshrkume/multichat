@@ -255,8 +255,11 @@ def replace_app(rollback, dry):
             keep_stage = False
             raise
     finally:
-        if not rollback and not keep_stage:
-            shutil.rmtree(staged.parent)
+        if not rollback:
+            if keep_stage:
+                print(f"配置を中断しました。退避ファイルを確認してください {staged}", file=sys.stderr)
+            else:
+                shutil.rmtree(staged.parent)
 
 
 def main():
