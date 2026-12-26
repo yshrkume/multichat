@@ -31,7 +31,7 @@
 | 起動 | 2.10 秒 | 0.74 秒 |
 | 待機中の CPU（1コア比） | 10.4% | 2.9% |
 
-実際のアカウントでは値が変わり得る。条件と除外した走は[計測の記録](evidence/paired-030.md)にある。
+ほかの処理に邪魔された走は除いた。新しい版や実際のアカウントでは値が変わり得る。
 
 ## ソースから動かす
 
@@ -68,8 +68,6 @@ npx electron@$(node -p 'require("./release/electron.json").version') app --user-
 ## 開発
 
 - [開発の手引き](CONTRIBUTING.md)（英語）
-- [仕様と合格基準](docs/brief.md)
-- [実機での確認手順](.agents/skills/verify-multichat/SKILL.md)
 - [脆弱性の報告](SECURITY.md)（英語）
 
 [MIT ライセンス](LICENSE)。サービスの名前とロゴは各社のもので、サービスを示すためだけに使う。

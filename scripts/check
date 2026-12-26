@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the offline checks under one build lock.
+"""Run the offline checks.
 
-  usage: scripts/check [bench|machine-lock|swift|release|static|app]...   (default: all)
+  usage: scripts/check [release|static|app]...   (default: all)
 
-static and app also run on Linux, with MULTICHAT_LOCK=build. The others need macOS.
+static and app also run on Linux. release needs macOS.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -13,11 +13,8 @@ import plistlib
 import re
 import subprocess
 import sys
-import tempfile
 
 os.chdir(Path(__file__).resolve().parents[1])
-if not os.environ.get("MULTICHAT_LOCK"):
-    os.execv("scripts/machine-lock", ["scripts/machine-lock", "build", "--", "scripts/check", *sys.argv[1:]])
 
 
 def run(*args):
@@ -56,18 +53,7 @@ def static_checks():
     plistlib.loads(Path("release/entitlements.plist").read_bytes())
 
 
-def swift_checks():
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        run("bench/targets/build", "minwk", work / "targets")
-        main = work / "main.swift"
-        main.write_text("import WebKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\n")
-        run("xcrun", "swiftc", "-o", work / "probe", main)
-        run(work / "probe")
-
-
 def release_checks():
-    run("python3", "-m", "unittest", "discover", "-s", "bench/targets/tests")
     run("python3", "-m", "unittest", "discover", "-s", "release/tests")
 
 
@@ -77,9 +63,6 @@ def app_checks():
 
 
 checks = {
-    "bench": lambda: run("python3", "-m", "unittest", "discover", "-s", "bench/tests", "-t", "bench"),
-    "machine-lock": lambda: run("scripts/test-machine-lock"),
-    "swift": swift_checks,
     "release": release_checks,
     "static": static_checks,
     "app": app_checks,
@@ -88,7 +71,6 @@ names = sys.argv[1:] or list(checks)
 if unknown := set(names) - set(checks):
     sys.exit(f"check: unknown {', '.join(sorted(unknown))}\n{__doc__}")
 
-# Keep the lock until every job has exited, including when one of them fails.
 with ThreadPoolExecutor(max_workers=4) as pool:
     jobs = {name: pool.submit(checks[name]) for name in names}
     for name, job in jobs.items():

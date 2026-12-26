@@ -1,8 +1,0 @@
-{
-  "name": "proto-a-suspended",
-  "app": "~/multichat-lab/bench/pinned/proto-a/ProtoA.app",
-  "dataDir": "~/multichat-lab/bench/proto-a-data",
-  "config": {"policy": "suspended"},
-  "args": ["--config", "{config}"],
-  "waitLoaded": false
-}

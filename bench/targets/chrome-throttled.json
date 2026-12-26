@@ -1,8 +1,0 @@
-{
-  "name": "chrome-throttled",
-  "app": "/Applications/Google Chrome.app",
-  "dataDir": "~/multichat-lab/chrome/data/test",
-  "env": {"BREAKPAD_DUMP_LOCATION": "{dataDir}/Crashpad"},
-  "args": ["--user-data-dir={dataDir}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--window-position=100,60", "--window-size=1280,887", "{urls}"],
-  "prepare": ["bench/targets/target", "prepare", "chrome", "--policy", "throttled", "--urls", "{urls}"]
-}

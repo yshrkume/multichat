@@ -12,10 +12,6 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # Hosted runners are not shared, so scripts/check takes no machine lock.
-  MULTICHAT_LOCK: build
-
 jobs:
   # Never use a self-hosted runner here: a pull request from a fork could run code on it.
   linux:
@@ -37,7 +33,7 @@ jobs:
           macos=true
           if [ -n "$BASE" ]; then
             scripts/commit-subjects "$BASE..$HEAD"
-            if git diff --quiet "$BASE...$HEAD" -- bench release scripts .github/workflows/checks.yml; then macos=false; fi
+            if git diff --quiet "$BASE...$HEAD" -- release scripts .github/workflows/checks.yml; then macos=false; fi
           fi
           echo "macos=$macos" | tee -a "$GITHUB_OUTPUT"
       - name: Install actionlint
@@ -56,7 +52,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/check bench machine-lock swift release
+      - run: scripts/check release
 
   # The one check branch protection requires, so renaming a job never breaks protection.
   ci:

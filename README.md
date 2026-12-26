@@ -35,7 +35,7 @@ Seven simulated chat pages on a Mac mini (M4 Pro, macOS 27.0.1). Each value is t
 | Launch | 2.10 s | 0.74 s |
 | CPU while idle (share of one core) | 10.4% | 2.9% |
 
-Real accounts may give different numbers. [The full record](evidence/paired-030.md) (Japanese) lists the conditions and the excluded runs.
+Runs disturbed by other work on the Mac were left out. Newer versions and real accounts may give different numbers.
 
 ## Run from source
 
