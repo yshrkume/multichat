@@ -2,10 +2,9 @@
 
 const { contextBridge, ipcRenderer } = require('electron')
 
-const argument = name => process.argv.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
-const kind = argument('--service-kind')
-const id = argument('--service-id')
-let muteSetting = ipcRenderer.sendSync('is-muted')
+// 起動引数では渡らない。Slack は Service Worker 用に先に起動したプロセスで画面を開くことがある。
+const { kind, id, mute } = ipcRenderer.sendSync('service')
+let muteSetting = mute
 ipcRenderer.on('mute', (_event, value) => { muteSetting = value })
 
 // 数のない印や「99+」を件数に置き換えない。読めないときは画面にその旨を出す。
@@ -44,6 +43,8 @@ function watchRow(row, attributes) {
 
 function slack(title) {
   navigationObserver?.disconnect()
+  // 音声モード、主ウインドウ、通話中の印は末尾に付く。
+  title = title.replace(/ - Slack(?: \([^)]+\))?(?: \[[^\]]+\])?(?: [🏠🎤🔊]+)?$/u, ' - Slack')
   const tail = title.replace(/ - Slack$/, '').split(' - ').at(-1)
   const suffix = /^([\d,]+)\s*(?:new items?|(?:new|unread) messages?)$/i.exec(tail) ??
     /^([\d,]+)\s*件(?:の(?:新着|新しい|未読)(?:アイテム|メッセージ))?$/.exec(tail)
@@ -83,7 +84,8 @@ const services = {
   slack: ['https://app.slack.com', /^\/client(?:\/|$)/, slack],
   gmail: ['https://mail.google.com', /^\/(?:mail(?:\/|$)|$)/, gmail],
   chatwork: ['https://www.chatwork.com', /^\/$/, title => chat(title, /^Chatwork(?:$| [|-] )| [|-] Chatwork$/i)],
-  discord: ['https://discord.com', /^\/channels\//, title => chat(title, /^Discord(?:$| \| )/)],
+  // 「• 」は、件数に数えない未読だけが残っているという印。
+  discord: ['https://discord.com', /^\/channels\//, title => chat(title.replace(/^• /, ''), /^Discord(?:$| \| )/)],
   messenger: ['https://www.facebook.com', /^\/messages(?:\/|$)/, title => chat(title, /^(?:Messenger|Facebook)(?:$| \| )| \| (?:Messenger|Facebook)$/)]
 }
 const [origin, path, read] = Object.hasOwn(services, kind) ? services[kind] : []

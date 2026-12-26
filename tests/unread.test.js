@@ -38,14 +38,14 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   world.self = world.window = world
   world.top = frame ? { location } : world
   const electron = {
-    ipcRenderer: { on, sendSync: () => muted, send: (...args) => sent.push(structuredClone(args)) },
+    ipcRenderer: { on, sendSync: () => ({ kind, id, mute: muted }), send: (...args) => sent.push(structuredClone(args)) },
     contextBridge: {
       executeInMainWorld: ({ func, args }) => vm.runInNewContext('(' + func.toString() + ')', world)(...args)
     }
   }
   const file = worker ? 'sw-preload.js' : 'service-preload.js'
   vm.runInNewContext(readFileSync(join(__dirname, '..', 'app', file), 'utf8'), {
-    require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id] },
+    require: () => electron, process: { argv: [] },
     navigator: { onLine: true }, NodeFilter: { SHOW_TEXT: 4 },
     setTimeout(fn) { events.timeout = fn; return fn },
     clearTimeout(fn) { if (events.timeout === fn) delete events.timeout },
@@ -75,7 +75,9 @@ for (const [kind, url, cases] of [
     ['* general - Team - Slack', null], ['(1) general - Team - Slack', 1], ['general - 23 件 - Slack', 23],
     ['2026 - Team - Slack', 0], ['2026 (Channel) - Team - 99+ new items - Slack', null], ['2026 (Channel) - Team - Slack', 0],
     ['general - Team - 2 件の新着アイテム - Slack', 2], ['general - Team - 99+ 件の新着アイテム - Slack', null],
-    ['general - Team - 8 件の新しいアイテム - Slack', 8], ['general - Team - 1,500 unread messages - Slack', 1500]
+    ['general - Team - 8 件の新しいアイテム - Slack', 8], ['general - Team - 1,500 unread messages - Slack', 1500],
+    ['general - Team - Slack (Voice mode) [Main] 🏠🎤', 0], ['general - Team - 4 new items - Slack 🔊', 4],
+    ['general - Team - 99+ new items - Slack [Main]', null]
   ]],
   ['gmail', 'https://mail.google.com/mail/u/0/', [
     ['Inbox (1,234) - a@example.com - Gmail', 1234], ['(9) 件名 - a@example.com - Gmail', null],
@@ -83,7 +85,7 @@ for (const [kind, url, cases] of [
   ]],
   ['chatwork', 'https://www.chatwork.com/', [['[5] Chatwork', 5], ['(6) Chatwork', 6], ['Chatwork', 0]]],
   ['discord', discord, [
-    ['(2) Discord | #general', 2], ['• Discord | #general', null], ['Discord', 0],
+    ['(2) Discord | #general', 2], ['• Discord | #general', 0], ['Discord', 0],
     ['(99+) Discord', null], ['Discord | #24', 0], ['(1,2) Discord', null]
   ]],
   ['messenger', 'https://www.facebook.com/messages/', [
