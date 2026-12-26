@@ -1,0 +1,75 @@
+<p align="center"><img src=".github/assets/icon.png" width="96" alt=""></p>
+
+<h1 align="center">Multichat</h1>
+
+<p align="center">
+  <strong>Slack、Gmail、Chatwork、Discord、Messenger を1つの窓で使う Mac アプリ</strong><br>
+  アカウントごとにプロセスとログインを分ける。サイドバーはアイコン1列だけ。
+</p>
+
+<p align="center"><a href="#ソースから動かす">ソースから動かす</a> · <a href="docs/release.md">ビルドと署名</a> · <a href="README.md">English</a></p>
+
+<p align="center"><img src=".github/assets/sidebar.png" width="534" alt="アイコンの列と、検索の引き出し（ライトとダーク）"></p>
+
+非公式のアプリ。Slack、Google、Chatwork、Discord、Meta とは関係がない。
+
+## できること
+
+- **アカウントを分ける。** 2つ目の Slack や Gmail を追加し、別々にログインできる。同じサービスはアイコンの背景の白と黒で見分ける。
+- **未読数を出す。** アイコンにバッジを出し、Dock に合計を出す。サイトが変わって数を読めなくなったら、間違った数ではなく小さな丸を出す。
+- **自分で復旧する。** ページの異常終了や回線の切断の後に読み直す。入力中と通話中は待つ。
+- **Electron の安定版に追従する。** 新しい安定版が出ると、毎日の検査が失敗して知らせる。
+
+## Ferdium との比較
+
+模擬のチャット7件を Mac mini（M4 Pro、macOS 27.0.1）で動かした。値は Multichat 0.3.0 と Ferdium 7.2.3 の各5走の中央値。
+
+| | Ferdium | Multichat |
+|---|---:|---:|
+| メモリ | 2,107 MiB | 1,453 MiB |
+| サービスの切替（p95） | 78.9 ms | 57.7 ms |
+| 起動 | 2.10 秒 | 0.74 秒 |
+| 待機中の CPU（1コア比） | 10.4% | 2.9% |
+
+実際のアカウントでは値が変わり得る。条件と除外した走は[計測の記録](evidence/paired-030.md)にある。
+
+## ソースから動かす
+
+ダウンロード版はまだ公開していない。Apple Silicon の Mac と Node.js が要る。
+
+```sh
+git clone https://github.com/yshrkume/multichat.git
+cd multichat
+npx electron@$(node -p 'require("./release/electron.json").version') app --user-data-dir="$HOME/multichat-dev"
+```
+
+`--user-data-dir` は、インストール済みの Multichat とデータを分けるために付ける。このフォルダを消すとログインも消える。
+
+`/Applications` に置くアプリを作るには、macOS 27 と Developer ID Application 証明書が要る。[更新と配布の手順](docs/release.md)に従う。
+
+## 使い方
+
+| すること | 操作 |
+|---|---|
+| サービスを開く | ⌘1〜9、または ⌃Tab |
+| 名前で探す | ⌥⌘K |
+| ページを読み直す | ⌘R |
+| アカウントを足す | サイドバー下の「＋」 |
+| 名前、ミュート、順序、アイコンの背景を変える | アイコンを右クリック |
+| 終了する | ⌘Q。窓を閉じても受信は続く |
+
+- 最初の Slack を特定のワークスペースで開くには、初回起動の前に、データフォルダの `workspace.txt` にサブドメインだけを書く。
+- Discord の件数は、Discord 自身がタイトルに出す数。印だけの未読は0件と扱う。
+
+## プライバシー
+
+サーバーも利用状況の送信もない。各サービスは自分のサイトを開き、ログインは Mac のデータフォルダに保存する。データフォルダは、インストールした版なら `~/Library/Application Support/Multichat`、ソースから動かすなら `--user-data-dir` に指定した場所。Multichat は、ページの題名、未読の表示、接続の状態を Mac の中で読む。メッセージは記録しない。
+
+## 開発
+
+- [開発の手引き](CONTRIBUTING.md)（英語）
+- [仕様と合格基準](docs/brief.md)
+- [実機での確認手順](.agents/skills/verify-multichat/SKILL.md)
+- [脆弱性の報告](SECURITY.md)（英語）
+
+[MIT ライセンス](LICENSE)。サービスの名前とロゴは各社のもので、サービスを示すためだけに使う。

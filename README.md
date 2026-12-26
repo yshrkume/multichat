@@ -1,20 +1,73 @@
-# multichat
+<p align="center"><img src=".github/assets/icon.png" width="96" alt=""></p>
 
-Slack、Gmail、Chatwork、Discord、Facebook Messenger を1つの窓で使う、Mac 用のチャットアプリ。
-Ferdium より速く、省メモリで、長く安定し、ブラウザエンジンが古くならないことを目指す。
+<h1 align="center">Multichat</h1>
 
-- 仕様と合格基準: [docs/brief.md](docs/brief.md)
-- 開発のルール: [AGENTS.md](AGENTS.md)
-- 検査: `scripts/check`（CI も同じものを動かす）
+<p align="center">
+  <a href="https://github.com/yshrkume/multichat/actions/workflows/checks.yml"><img src="https://github.com/yshrkume/multichat/actions/workflows/checks.yml/badge.svg?branch=main&amp;event=push" alt="Checks"></a>
+</p>
 
-## 使い方
+<p align="center">
+  <strong>Slack, Gmail, Chatwork, Discord and Messenger in one Mac window</strong><br>
+  Each account gets its own process and sign-in. The sidebar is one column of icons.
+</p>
 
-[署名と公証を済ませた版](docs/release.md) を `/Applications` から開く。左の一覧で各サービスを選び、初回だけそれぞれログインする。Slack を特定のワークスペースで開くには、初回起動前に `~/Library/Application Support/Multichat/workspace.txt` にサブドメインだけを保存する。
+<p align="center"><a href="#run-from-source">Run from source</a> · <a href="docs/release.md">Build and sign (Japanese)</a> · <a href="README.ja.md">日本語</a></p>
 
-- ⌘1〜9 で一覧の順に選ぶ。前後の移動は ⌘⇧[ と ⌘⇧]、再読み込みは ⌘R。
-- 左下の「＋」で別アカウントを開く。順序はドラッグか、右クリックの「上へ移動」「下へ移動」で変える。
-- 同じサービスはアイコンの背景の白と黒で見分ける。背景、表示名、ミュートは右クリックで変える。⌥⌘K で名前から探す。
-- 未読数が判定できないときはアイコンの右上に小さな丸を出す。Dock は取得できた件数だけを合計する。Discord の件数は Discord 自身がタイトルに出す数で、印だけの未読は0件と扱う。
-- ウィンドウを閉じてもバックグラウンドで受信を続ける。終了は ⌘Q。次回起動時は直前のサービスを選択する。
+<p align="center"><img src=".github/assets/sidebar.png" width="534" alt="The icon column, and the search drawer in light and dark mode"></p>
 
-実機での確認手順は [verify-multichat](.agents/skills/verify-multichat/SKILL.md) にある。
+Multichat is an unofficial app. Slack, Google, Chatwork, Discord and Meta do not make or endorse it. Its interface is in Japanese.
+
+## What it does
+
+- **Keeps accounts apart.** Add a second Slack or Gmail and sign in separately. A white or black icon background tells two accounts of one service apart.
+- **Shows unread counts.** Each icon has a badge, and the Dock shows the total. If a site changes and a count cannot be read, the icon shows a small circle instead of a wrong number.
+- **Recovers without you.** Multichat reloads a service after a crash or a lost connection. If you are typing or in a call, it waits.
+- **Follows Electron stable.** A daily job fails when a newer stable Electron is out.
+
+## How it compares with Ferdium
+
+Seven simulated chat pages on a Mac mini (M4 Pro, macOS 27.0.1). Each value is the median of five runs of Multichat 0.3.0 and Ferdium 7.2.3.
+
+| | Ferdium | Multichat |
+|---|---:|---:|
+| Memory | 2,107 MiB | 1,453 MiB |
+| Time to switch services (p95) | 78.9 ms | 57.7 ms |
+| Launch | 2.10 s | 0.74 s |
+| CPU while idle (share of one core) | 10.4% | 2.9% |
+
+Real accounts may give different numbers. [The full record](evidence/paired-030.md) (Japanese) lists the conditions and the excluded runs.
+
+## Run from source
+
+There is no public download yet. You need an Apple silicon Mac and Node.js.
+
+```sh
+git clone https://github.com/yshrkume/multichat.git
+cd multichat
+npx electron@$(node -p 'require("./release/electron.json").version') app --user-data-dir="$HOME/multichat-dev"
+```
+
+`--user-data-dir` keeps this copy apart from an installed Multichat. Delete that folder to remove its sign-ins.
+
+To build an app for `/Applications`, you need macOS 27 and a Developer ID Application certificate. Follow the [release guide](docs/release.md) (Japanese).
+
+## Use it
+
+| To do this | Use |
+|---|---|
+| Open a service | ⌘1 to ⌘9, or ⌃Tab |
+| Find a service by name | ⌥⌘K |
+| Reload the page | ⌘R |
+| Add an account | **＋** at the bottom of the sidebar |
+| Rename, mute, reorder, or change the icon background | Right-click the icon |
+| Quit | ⌘Q. Closing the window keeps Multichat running. |
+
+## Privacy
+
+Multichat has no server and no analytics. Each service loads its own website and stores its sign-in in the data folder on your Mac. That is `~/Library/Application Support/Multichat` for an installed app, or the `--user-data-dir` you chose when you run from source. Multichat reads page titles, unread labels and connection state on your Mac. It does not record messages.
+
+## Contribute
+
+[Report a problem](https://github.com/yshrkume/multichat/issues) or read the [contributor guide](CONTRIBUTING.md). Report security problems [in private](SECURITY.md). Multichat is [MIT licensed](LICENSE).
+
+The service names and logos belong to their owners. They appear only to identify each service.
