@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p evidence/raw/daily
+out=$(mktemp -d "$PWD/evidence/raw/daily/run.XXXXXXXX")
+echo "$out"
+cp -R app "$tmp/"
+cp bench/daily/daily.js bench/page/index.html "$tmp/app/"
+node -e "const file = process.argv[1]; const pkg = require(file); pkg.main = 'daily.js'; require('node:fs').writeFileSync(file, JSON.stringify(pkg))" "$tmp/app/package.json"
+rsync -a --exclude=node_modules --exclude=dist release/ "$tmp/release/"
+mkdir -p "$tmp/release/dist"
+archive="electron-v$(node -p "require('./release/electron.json').version")-darwin-arm64.zip"
+if [ -f "release/dist/$archive" ]; then cp "release/dist/$archive" "$tmp/release/dist/"; fi
+scripts/machine-lock build -- "$tmp/release/run" build --verify >"$out/build.log" 2>&1
+export PYTHONPATH="$PWD/bench"
+scripts/machine-lock build -- python3 -c 'from benchlib.probe import build; build()'
+if [ "$#" -eq 0 ]; then set -- current resident timers cache; fi
+for count in 7 12; do
+  for policy do
+    scripts/machine-lock measure -- python3 bench/daily/measure.py "$tmp" "$out" "$count" "$policy"
+  done
+done
