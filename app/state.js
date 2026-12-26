@@ -16,13 +16,19 @@ function read(dir, file) {
   }
 }
 
+function valid(item) {
+  const { kind, id, number } = item ?? {}
+  if (typeof kind !== 'string' || !Object.hasOwn(services, kind)) return false
+  return id === kind || (typeof id === 'string' && uuid.test(id) && Number.isSafeInteger(number) && number >= 2)
+}
+
 function restore(dir) {
   for (const name of ['state.json', 'state.backup.json']) {
     const file = path.join(dir, name)
     if (!fs.existsSync(file)) continue
     try {
       const saved = JSON.parse(read(dir, name))
-      if (Array.isArray(saved?.items) && saved.items.length) return saved
+      if (Array.isArray(saved?.items) && saved.items.some(valid)) return saved
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
     }
@@ -46,11 +52,11 @@ function load(dir) {
   const ids = new Set()
   for (const item of Array.isArray(saved?.items) ? saved.items : []) {
     const { id, kind, number, workspace } = item ?? {}
-    if (typeof kind !== 'string' || !Object.hasOwn(services, kind) || ids.has(id)) continue
+    if (!valid(item) || ids.has(id)) continue
     if (id === kind) items.push({ id, kind })
-    else if (typeof id === 'string' && uuid.test(id) && Number.isSafeInteger(number) && number >= 2) {
+    else {
       items.push({ id, kind, number, workspace: kind === 'slack' ? workspaceName(workspace) : '' })
-    } else continue
+    }
     const restored = items.at(-1)
     rename(restored, item.name)
     if (item.muted === true) restored.muted = true

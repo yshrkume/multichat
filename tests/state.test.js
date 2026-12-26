@@ -99,7 +99,7 @@ test('7件の名前とミュート、幅を破損後も復元し、別アカウ�
   state.active = mail.id
   state.compact = true
   save(dir, state)
-  for (const bad of ['', 'null', '{', '{"items":[]}']) {
+  for (const bad of ['', 'null', '{', '{"items":[]}', '{"items":[null]}']) {
     fs.writeFileSync(path.join(dir, 'state.json'), bad)
     const restored = load(dir)
     assert.deepEqual(restored, state)
