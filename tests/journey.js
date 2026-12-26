@@ -78,7 +78,7 @@ async function run() {
   const command = label => Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || []).find(i => i.label === label).click()
   const toneList = () => js('Array.from(document.querySelectorAll(".mark"), mark => mark.dataset.kind + " " + mark.dataset.tone)')
   const drawer = open => until('drawer ' + open, () => js('document.body.classList.contains("rail") !== ' + open).then(done =>
-    done && win.contentView.children.every(view => view.getBounds().x === (open ? 216 : 52))))
+    done && win.contentView.children.every(view => view.getBounds().x === (open ? 232 : 76))))
   const choose = async (id, ...labels) => {
     popup = null
     await js('document.querySelector(' + JSON.stringify('[data-id="' + id + '"] .service') + ').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))')
@@ -246,7 +246,7 @@ async function run() {
   await drawer(false)
   const initial = ['slack white', 'gmail white', 'chatwork brand', 'discord brand', 'gmail black', 'messenger white', 'slack black']
   assert.deepEqual(await toneList(), initial)
-  await capture('rail', 52)
+  await capture('rail', 76)
   await choose('gmail', 'アイコンの背景', '黒')
   await choose('chatwork', 'アイコンの背景', '白')
   await until('tones', async () => (await toneList()).slice(1, 3).join() === 'gmail black,chatwork white')
@@ -272,12 +272,12 @@ async function run() {
   command('実際のサイズ')
   assert.equal(second.zoomLevel, 0)
   nativeTheme.themeSource = 'dark'
-  await capture('rail-dark', 52)
+  await capture('rail-dark', 76)
   command('サービスを検索')
   await drawer(true)
-  await capture('drawer-dark', 216)
+  await capture('drawer-dark', 232)
   nativeTheme.themeSource = 'light'
-  await capture('drawer', 216)
+  await capture('drawer', 232)
   await js('document.querySelector("#search").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
   await drawer(false)
   console.log('PASS rename, mute, drawer, search, zoom, light and dark')
