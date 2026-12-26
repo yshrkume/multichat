@@ -223,7 +223,8 @@ def publish(dry):
     version = json.loads((root / "app/package.json").read_text())["version"]
     command("git", "-C", root, "fetch", "--quiet", "origin", "main")
     if command("git", "-C", root, "diff", "--name-only", "origin/main", "--",
-               "app", "release/build.mjs", "release/electron.json", "release/entitlements.plist"):
+               "app", "release/build.mjs", "release/electron.json", "release/entitlements.plist",
+               "release/icon.icon", "release/icon.icns"):
         sys.exit("アプリのコードが origin/main と違います。マージしてから公開してください")
     commit = command("git", "-C", root, "rev-parse", "origin/main").decode().strip()
     archive = package(version)

@@ -19,7 +19,7 @@ CI runs the same script. It adds the macOS checks when you change `release` or `
 
 Run the app [from source](README.md#run-from-source) with its own data folder. Never test with the profile of an installed Multichat.
 
-`scripts/verify-app` drives a signed build against simulated services. It needs a Developer ID Application certificate and opens windows on your desktop. It saves its logs and screenshots in `release/dist/verify/`.
+`scripts/verify-app` drives a signed build against simulated services. It needs Xcode 26 or later and a Developer ID Application certificate, and it opens windows on your desktop. It saves its logs and screenshots in `release/dist/verify/`.
 
 It cannot test dragging icons, Japanese input, real sleep or real notifications. Try those by hand when you change them.
 
