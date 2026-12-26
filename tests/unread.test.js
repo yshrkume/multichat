@@ -304,3 +304,21 @@ test('空の編集欄は復帰を妨げず、無音の通話と画面共有は�
     assert.deepEqual(p.sent.at(-1), ['disconnected'])
   }
 })
+
+test('モーダルで親全体が aria-hidden でも入力済みの欄を保護する', () => {
+  const p = page('discord', discord, 'Discord')
+  const parent = {}
+  const field = { isContentEditable: true, querySelector: () => null, contains: node => node !== parent }
+  p.document.querySelectorAll = () => [field]
+  p.document.createTreeWalker = () => ({
+    currentNode: { data: '未送信', parentElement: { closest: () => parent } },
+    nextNode() { return !this.visited && (this.visited = true) }
+  })
+  p.events.input({ isTrusted: true, target: field })
+  const socket = new p.world.WebSocket()
+  socket.open({ isTrusted: true })
+  socket.close({ isTrusted: true, wasClean: false })
+  p.events.resume()
+  p.events.timeout()
+  assert.deepEqual(p.sent.at(-1), ['disconnected', true])
+})

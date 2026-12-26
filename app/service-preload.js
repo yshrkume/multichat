@@ -196,7 +196,8 @@ function hasDraft(field) {
   const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
   while (walker.nextNode()) {
     const node = walker.currentNode
-    if (node.parentElement.closest('[aria-hidden=true], [data-slate-placeholder], [data-lexical-placeholder]')) continue
+    const placeholder = node.parentElement.closest('[aria-hidden=true], [data-slate-placeholder], [data-lexical-placeholder]')
+    if (placeholder && placeholder !== field && field.contains(placeholder)) continue
     if (/[^\s\u200b\u2060]/u.test(node.data)) return true
   }
   return false
