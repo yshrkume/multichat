@@ -53,6 +53,21 @@ class ReleaseInputs(unittest.TestCase):
                     self.assertIn(version, output.getvalue())
 
 
+class Cask(unittest.TestCase):
+    def test_points_at_the_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cask = Path(tmp) / "multichat.rb"
+            cask.write_text(run.CASK.read_text())
+            run.point_cask(cask, "9.8.7", "a" * 64)
+            text = cask.read_text()
+            self.assertIn('  version "9.8.7"\n', text)
+            self.assertIn(f'  sha256 "{"a" * 64}"\n', text)
+            self.assertEqual(len(text.splitlines()), len(run.CASK.read_text().splitlines()))
+            cask.write_text('cask "multichat" do\nend\n')
+            with self.assertRaisesRegex(SystemExit, "version"):
+                run.point_cask(cask, "9.8.7", "a" * 64)
+
+
 class Install(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

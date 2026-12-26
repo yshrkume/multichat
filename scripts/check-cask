@@ -1,0 +1,41 @@
+#!/bin/bash
+# Install, open, reinstall and remove the cask with Homebrew, as a user would.
+# This quits Multichat and replaces the installed copy, so it runs only on a hosted runner.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "check-cask: runs only in GitHub Actions" >&2; exit 2; }
+export HOMEBREW_NO_AUTO_UPDATE=1
+cask=yshrkume/multichat/multichat
+app=/Applications/Multichat.app
+version=$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/multichat.rb)
+
+running() { pgrep -f "^$app/Contents/MacOS/Multichat" >/dev/null; }
+wait_for() { for _ in $(seq 30); do if "$@"; then return; fi; sleep 1; done; echo "check-cask: timed out: $*" >&2; exit 1; }
+stopped() { ! running; }
+opens() {
+  codesign --verify --deep --strict "$app"
+  xcrun stapler validate -q "$app"
+  spctl --assess --type execute "$app"
+  test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+  open "$app"
+  wait_for running
+  sleep 10
+  running || { echo "check-cask: Multichat quit after it opened" >&2; exit 1; }
+}
+
+brew tap yshrkume/multichat "$PWD"
+brew trust --cask "$cask"
+brew style "$cask"
+brew audit --cask --online "$cask"
+brew install --cask "$cask"
+opens
+echo "PASS install $version and open"
+brew reinstall --cask "$cask"
+wait_for stopped
+opens
+echo "PASS reinstall quits the running app and opens again"
+brew uninstall --cask "$cask"
+wait_for stopped
+test ! -e "$app"
+test -d "$HOME/Library/Application Support/Multichat"
+echo "PASS uninstall removes the app and keeps its data"

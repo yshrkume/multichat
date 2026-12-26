@@ -13,7 +13,7 @@ scripts/check
 
 To run part of it, name the checks. On Linux, run `scripts/check static app`.
 
-CI runs the same script. It adds the macOS checks when you change `release` or `scripts`. CI never opens the app, so say in the pull request how you tested anything that people can see.
+CI runs the same script. It adds the macOS checks when you change `release` or `scripts`, and installs the app with Homebrew when you change `Casks`. CI does not open your version of the app, so say in the pull request how you tested anything that people can see.
 
 ## Test in the app
 

@@ -11,7 +11,7 @@
   Each account gets its own process and sign-in. The sidebar is one column of icons.
 </p>
 
-<p align="center"><a href="#run-from-source">Run from source</a> · <a href="docs/release.md">Build and sign (Japanese)</a> · <a href="README.ja.md">日本語</a></p>
+<p align="center"><a href="#install">Install</a> · <a href="#run-from-source">Run from source</a> · <a href="docs/release.md">Build and sign (Japanese)</a> · <a href="README.ja.md">日本語</a></p>
 
 <p align="center"><img src=".github/assets/sidebar.png" width="534" alt="The icon column, and the search drawer in light and dark mode"></p>
 
@@ -23,6 +23,24 @@ Multichat is an unofficial app. Slack, Google, Chatwork, Discord and Meta do not
 - **Shows unread counts.** Each icon has a badge, and the Dock shows the total. If a site changes and a count cannot be read, the icon shows a small circle instead of a wrong number.
 - **Recovers without you.** Multichat reloads a service after a crash or a lost connection. If you are typing or in a call, it waits.
 - **Follows Electron stable.** A daily job fails when a newer stable Electron is out.
+
+## Install
+
+You need an Apple silicon Mac with macOS 27.
+
+```sh
+brew tap yshrkume/multichat https://github.com/yshrkume/multichat.git
+brew trust --cask yshrkume/multichat/multichat
+brew install --cask yshrkume/multichat/multichat
+```
+
+Homebrew asks you to trust a cask from outside its own list, so read [the cask](Casks/multichat.rb) first. If Multichat is already in Applications, quit it and move it to Trash before you install. Your sign-ins stay.
+
+Without Homebrew, download the ZIP from the [latest release](https://github.com/yshrkume/multichat/releases/latest), open it and move Multichat to Applications. The app is signed and notarized by Apple.
+
+Multichat does not update itself. To update, run `brew update && brew upgrade --cask yshrkume/multichat/multichat`. This quits Multichat, so open it again afterwards.
+
+To remove it, run `brew uninstall --cask yshrkume/multichat/multichat`. Add `--zap` to delete your sign-ins and settings too.
 
 ## How it compares with Ferdium
 
@@ -39,7 +57,7 @@ Runs disturbed by other work on the Mac were left out. Newer versions and real a
 
 ## Run from source
 
-There is no public download yet. You need an Apple silicon Mac and Node.js.
+You need an Apple silicon Mac and Node.js.
 
 ```sh
 git clone https://github.com/yshrkume/multichat.git

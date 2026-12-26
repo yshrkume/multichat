@@ -20,6 +20,24 @@
 - **自分で復旧する。** ページの異常終了や回線の切断の後に読み直す。入力中と通話中は待つ。
 - **Electron の安定版に追従する。** 新しい安定版が出ると、毎日の検査が失敗して知らせる。
 
+## インストール
+
+Apple Silicon の Mac と macOS 27 が要る。
+
+```sh
+brew tap yshrkume/multichat https://github.com/yshrkume/multichat.git
+brew trust --cask yshrkume/multichat/multichat
+brew install --cask yshrkume/multichat/multichat
+```
+
+公式の一覧にない cask なので、Homebrew は信頼するかを確かめる。先に [cask の中身](Casks/multichat.rb)を読む。アプリケーションフォルダに Multichat があれば、終了してゴミ箱に移してから入れる。ログインは残る。
+
+Homebrew を使わないなら、[最新のリリース](https://github.com/yshrkume/multichat/releases/latest)から ZIP を取り、開いてアプリケーションフォルダに移す。アプリは署名と Apple の公証を受けている。
+
+自動では更新しない。更新は `brew update && brew upgrade --cask yshrkume/multichat/multichat`。Multichat が終了するので、終わったら開き直す。
+
+消すときは `brew uninstall --cask yshrkume/multichat/multichat`。`--zap` を付けると、ログインと設定も消える。
+
 ## Ferdium との比較
 
 模擬のチャット7件を Mac mini（M4 Pro、macOS 27.0.1）で動かした。値は Multichat 0.3.0 と Ferdium 7.2.3 の各5走の中央値。
@@ -35,7 +53,7 @@
 
 ## ソースから動かす
 
-ダウンロード版はまだ公開していない。Apple Silicon の Mac と Node.js が要る。
+Apple Silicon の Mac と Node.js が要る。
 
 ```sh
 git clone https://github.com/yshrkume/multichat.git

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apple Silicon 版をビルドし、公証済みのアプリを入れ替える。"""
+"""Apple Silicon 版をビルドし、公証済みのアプリを公開、入れ替える。"""
 import argparse
 import ctypes
 import fcntl
@@ -19,6 +19,8 @@ DIST = HERE / "dist"
 PIN = HERE / "electron.json"
 APP = DIST / "Multichat.app"
 ID = "com.yshrkume.multichat"
+REPO = "yshrkume/multichat"
+CASK = HERE.parent / "Casks/multichat.rb"
 INSTALLED = Path("/Applications") / APP.name
 BACKUP = INSTALLED.parent / ".Multichat-rollback" / APP.name
 
@@ -157,10 +159,55 @@ def notarize(dry):
             sys.exit("公証されませんでした")
         command("xcrun", "stapler", "staple", APP)
         check(APP, notarized=True)
-        # 提出用の zip にはチケットが入っていないので、配布用に作り直す。
-        output = DIST / f"Multichat-{result['id']}.zip"
-        command("ditto", "-c", "-k", "--keepParent", APP, output)
-        print(output, hashlib.sha256(output.read_bytes()).hexdigest())
+
+
+def package(version):
+    """公証済みのアプリを圧縮し、展開しても署名と公証が有効なことを確かめる。"""
+    output = DIST / f"Multichat-{version}-arm64.zip"
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        archive = Path(tmp) / output.name
+        # --norsrc がないと、unzip で展開したアプリに ._ ファイルが混ざり署名が壊れる。
+        command("ditto", "-c", "-k", "--norsrc", "--keepParent", APP, archive)
+        command("unzip", "-q", archive, "-d", tmp)
+        check(Path(tmp) / APP.name, notarized=True)
+        archive.replace(output)
+    return output
+
+
+def point_cask(cask, version, sha256):
+    text = cask.read_text()
+    for key, value in (("version", version), ("sha256", sha256)):
+        text, count = re.subn(rf'^  {key} "[^"]*"$', f'  {key} "{value}"', text, flags=re.M)
+        if count != 1:
+            sys.exit(f"{cask} の {key} を更新できません")
+    cask.write_text(text)
+
+
+def publish(dry):
+    """main のコードで作った公証済みの版を GitHub Releases に出し、cask を向ける。"""
+    if check(APP, notarized=True) != latest():
+        sys.exit("最新の安定版で作り直してください")
+    root = HERE.parent
+    version = plistlib.loads((APP / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    if version != json.loads((root / "app/package.json").read_text())["version"]:
+        sys.exit("ビルドした版が app/package.json と違います。作り直してください")
+    command("git", "-C", root, "fetch", "--quiet", "origin", "main")
+    if command("git", "-C", root, "status", "--porcelain", "--", "app", "release") or \
+            command("git", "-C", root, "diff", "--name-only", "origin/main", "--",
+                    "app", "release/build.mjs", "release/electron.json", "release/entitlements.plist"):
+        sys.exit("アプリのコードが origin/main と違います。マージしてから公開してください")
+    commit = command("git", "-C", root, "rev-parse", "origin/main").decode().strip()
+    archive = package(version)
+    sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+    print(f"v{version}  {commit[:7]}  {archive}  {sha256}", flush=True)
+    if dry:
+        return
+    checksum = Path(f"{archive}.sha256")
+    checksum.write_text(f"{sha256}  {archive.name}\n")
+    print(command("gh", "release", "create", f"v{version}", archive, checksum, "--repo", REPO,
+                  "--target", commit, "--title", f"Multichat {version}", "--generate-notes").decode().strip())
+    point_cask(CASK, version, sha256)
+    print(f"{CASK} を更新しました。PR で main に入れてください")
 
 
 def signature(app):
@@ -264,7 +311,7 @@ def replace_app(rollback, dry):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check-update", "update", "build", "notarize", "assess", "install", "rollback"])
+    parser.add_argument("action", choices=["check-update", "update", "build", "notarize", "assess", "publish", "install", "rollback"])
     parser.add_argument("--verify", action="store_true", help="検証版をビルド")
     parser.add_argument("--dry-run", action="store_true", help="変更や送信をせず事前確認だけ行う")
     args = parser.parse_args()
@@ -278,6 +325,8 @@ def main():
         notarize(args.dry_run)
     elif args.action == "assess":
         check(APP, notarized=True)
+    elif args.action == "publish":
+        publish(args.dry_run)
     else:
         install(args.action == "rollback", args.dry_run)
 
