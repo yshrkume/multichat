@@ -85,6 +85,10 @@ function makeRow({ id, kind }) {
   return row
 }
 
+function identityOf(item) {
+  return multiple.has(item.kind) ? titles.get(item.kind) + ' ' + item.number : ''
+}
+
 function render() {
   if (items.length < 2 || query) editing = false
   edit.hidden = items.length < 2 || Boolean(query)
@@ -94,6 +98,7 @@ function render() {
   reload.disabled = !items.some(item => item.id === active)
   find('#empty').hidden = items.length !== 0
   const rows = new Map(Array.from(list.children, row => [row.dataset.id, row]))
+  const exact = query && items.find(item => identityOf(item).normalize('NFKC').toLowerCase() === query)
   items.forEach((item, index) => {
     const { id, label, kind, status, unread, muted } = item
     const row = rows.get(id) ?? makeRow(item)
@@ -101,11 +106,11 @@ function render() {
     const [select, up, down, more] = row.children
     const [, name, bell, badge, shortcut, detail, account] = select.children
     const number = multiple.has(item.kind) ? item.number : null
-    const identity = number ? titles.get(kind) + ' ' + number : ''
+    const identity = identityOf(item)
     const description = identity && identity !== label ? label + '（' + identity + '）' : label
     account.hidden = !number
     setText(account, String(number ?? ''))
-    row.hidden = ![label, titles.get(kind), identity].some(text => text.normalize('NFKC').toLowerCase().includes(query))
+    row.hidden = exact ? item !== exact : ![label, titles.get(kind), identity].some(text => text.normalize('NFKC').toLowerCase().includes(query))
     select.draggable = items.length > 1 && !query
     const message = status
     const count = unread === null ? '未読数を取得できません' : '未読' + unread + '件'
