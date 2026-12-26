@@ -108,6 +108,7 @@ function muteSetting(item) {
 }
 
 function syncMute(item) {
+  if (quitting) return
   const wc = views.get(item.id).view.webContents
   if (!wc.isDestroyed() && !wc.isCrashed()) wc.send('mute', muteSetting(item))
 }
@@ -445,6 +446,7 @@ function start() {
   app.on('activate', showWindow)
   app.on('second-instance', showWindow)
   powerMonitor.on('resume', () => {
+    if (quitting) return
     scheduleResume()
     for (const service of views.values()) {
       const wc = service.view.webContents
