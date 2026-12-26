@@ -13,7 +13,10 @@
 
 <p align="center"><a href="#install">Install</a> · <a href="#run-from-source">Run from source</a> · <a href="docs/release.md">Build and sign (Japanese)</a> · <a href="README.ja.md">日本語</a></p>
 
-<p align="center"><img src=".github/assets/sidebar.png" width="588" alt="The icon column, and the search drawer in light and dark mode"></p>
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/window-dark.png">
+  <img src=".github/assets/window-light.png" width="800" alt="The Multichat window: a column of seven account icons beside a Slack page with placeholder content">
+</picture></p>
 
 Multichat is an unofficial app. Slack, Google, Chatwork, Discord and Meta do not make or endorse it. Its interface is in Japanese.
 
@@ -78,7 +81,12 @@ To build an app for `/Applications`, you need macOS 27 and a Developer ID Applic
 | Reload the page | ⌘R |
 | Add an account | **＋** at the bottom of the sidebar |
 | Rename, mute, reorder, or change the icon background | Right-click the icon |
+| Move the window | Drag an empty part of the icon column, or the thin border around the page |
 | Quit | ⌘Q. Closing the window keeps Multichat running. |
+
+Search opens the column and shows each account's name and shortcut:
+
+<p align="center"><img src=".github/assets/search.png" width="488" alt="The search drawer in light and dark mode"></p>
 
 ## Privacy
 
