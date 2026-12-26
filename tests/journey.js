@@ -52,7 +52,12 @@ async function run() {
   assert.equal(new Set(services().map(w => w.session)).size, count)
   assert.equal(new Set(services().map(w => w.getOSProcessId())).size, count)
   const renamed = () => js('document.querySelector("li:nth-child(5) .service").title.includes("仕事用") && document.querySelector("li:nth-child(5) .service").title.includes("ミュート")')
+  const command = label => Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || []).find(i => i.label === label).click()
+  const paused = () => Menu.getApplicationMenu().items.some(i => i.label === '通知（停止中）')
   if (pass === 'restore') {
+    assert.ok(paused())
+    command('通知を再開')
+    assert.ok(!paused())
     assert.ok(await renamed())
     const order = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))
     assert.deepEqual(await ids(), order)
@@ -156,7 +161,6 @@ async function run() {
   await js('kindField.value="slack"; kindField.dispatchEvent(new Event("change")); document.querySelector("#workspace").value="test-two"')
   await click('#addition [type=submit]')
   await until('add Slack', async () => (await ids()).length === 7 && services().length === 7)
-  const command = label => Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || []).find(i => i.label === label).click()
   const capture = async (name, width) => {
     await delay(220)
     const image = await sidebar.capturePage({ x: 0, y: 0, width, height: 600 })
@@ -184,6 +188,14 @@ async function run() {
   nativeTheme.themeSource = 'light'
   await capture('sidebar', 216)
   console.log('PASS rename, mute, compact, search, zoom, light and dark')
+  command('15分すべての通知を停止')
+  assert.ok(paused())
+  assert.equal(await gmail.executeJavaScript('Notification.permission'), 'denied')
+  command('通知を再開')
+  assert.equal(await gmail.executeJavaScript('Notification.permission'), 'granted')
+  assert.equal(await second.executeJavaScript('Notification.permission'), 'denied')
+  command('1時間すべての通知を停止')
+  console.log('PASS temporary pause, resume and individual mute')
   fs.writeFileSync(path.join(evidence, 'order.json'), JSON.stringify(await ids()))
   console.log('PASS switching, badge, external handoff, add and reorder')
 }

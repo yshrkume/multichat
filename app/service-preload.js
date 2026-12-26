@@ -5,8 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron')
 const argument = name => process.argv.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
 const kind = argument('--service-kind')
 const id = argument('--service-id')
-let muted = ipcRenderer.sendSync('is-muted') === true
-ipcRenderer.on('mute', (_event, value) => { muted = value === true })
+let muteSetting = ipcRenderer.sendSync('is-muted')
+ipcRenderer.on('mute', (_event, value) => { muteSetting = value })
 
 // 数のない印や「99+」を件数に置き換えない。読めないときは画面にその旨を出す。
 function count(text) {
@@ -50,7 +50,7 @@ function slack(title) {
   if (suffix) return count(suffix[1])
   if (/^[\d,]+\+\s*(?:件|new |unread )/i.test(tail)) return null
   const n = chat(title, /(?:^| - )Slack$/)
-  if (n !== null || !title.endsWith(' - Slack')) return n
+  if (n !== null) return n
   // チャンネル名が数字だけでも未読件数ではない。
   if (/^\d+(?:\s*[(（](?:Channel|チャンネル)[)）])? - .+ - Slack$/i.test(title)) return 0
   const row = document.querySelector('[data-sidebar-link-id="Punreads"]')
@@ -101,7 +101,7 @@ function install(id, isMuted, notify, clicked, badge, connection) {
   const undo = []
   function replace(object, key, make) {
     const original = object && Object.getOwnPropertyDescriptor(object, key)
-    if (!original) return
+    if (typeof original?.value !== 'function' || (!original.configurable && !original.writable)) return
     const value = make(original.value)
     Object.defineProperty(object, key, { ...original, value })
     undo.push(() => {
@@ -227,10 +227,10 @@ function update() {
 
 function check() {
   if (!atHome()) {
-    if (hooks) {
+    if (hooks || fromTitle !== undefined) {
       clearTimeout(checkConnection)
       disconnected = false
-      hooks.undo()
+      hooks?.undo()
       clearTimeout(lookup)
       navigationObserver?.disconnect()
       hooks = undefined
@@ -239,11 +239,12 @@ function check() {
     }
     return
   }
+  if (self === top && document.head) update()
   hooks ??= contextBridge.executeInMainWorld({
     func: install,
     args: [
       id,
-      () => muted,
+      () => muteSetting === true || muteSetting > Date.now(),
       data => { if (atHome()) ipcRenderer.send('notification', data) },
       () => { if (atHome()) ipcRenderer.send('notification-click') },
       n => {
@@ -262,11 +263,9 @@ function check() {
       }
     ]
   })
-  if (self === top && document.head) update()
 }
 
 if (self.origin === origin) {
-  check()
   // Discord などはページを読み直さずにログイン・ログアウトする。
   if (self === top) {
     window.addEventListener('input', event => {
@@ -274,12 +273,21 @@ if (self.origin === origin) {
     }, true)
     navigation.addEventListener('currententrychange', check)
     window.addEventListener('DOMContentLoaded', () => {
-      if (!document.head) return
-      new MutationObserver(update)
-        .observe(document.head, { childList: true, subtree: true, characterData: true })
-      check()
+      // head 自体が差し替わっても、本文の変更を監視せずに題名を追う。
+      const titleObserver = new MutationObserver(update)
+      function watchHead() {
+        titleObserver.disconnect()
+        if (document.head) {
+          titleObserver.observe(document.head, { childList: true, subtree: true, characterData: true })
+        }
+        update()
+      }
+      new MutationObserver(watchHead).observe(document.documentElement, { childList: true })
+      watchHead()
     })
   }
+  // ページ側の通知 API を変更できない場合にも未読の監視を残す。
+  check()
 }
 
 if (self === top) {

@@ -53,8 +53,11 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
     navigation: { addEventListener: on },
     MutationObserver: class {
       constructor(fn) { this.fn = fn }
-      observe(target) { on(target === document.head ? 'mutation' : 'navigation', this.fn) }
-      disconnect() { delete events.navigation }
+      observe(target) {
+        this.event = target === document.head ? 'mutation' : target === document.documentElement ? 'root' : 'navigation'
+        on(this.event, this.fn)
+      }
+      disconnect() { delete events[this.event] }
     }
   })
   events.DOMContentLoaded?.()
@@ -152,6 +155,49 @@ test('Slack で印しかないときは未読一覧の明示された総数だ�
   assert.deepEqual(p.sent, [null, 3, 2, null, 0].map(n => ['unread', n]))
 })
 
+test('Slack の題名が未知でも、遅れて現れる未読一覧を追いログアウトで解除する', () => {
+  const p = page('slack', 'https://app.slack.com/signin', 'Team')
+  assert.deepEqual(p.sent, [])
+  p.go('/client/T1')
+  p.document.querySelector = selector => {
+    assert.equal(selector, '[data-sidebar-link-id="Punreads"]')
+    return { getAttribute: () => '4 unread messages' }
+  }
+  p.events.navigation()
+  p.events.timeout()
+  p.go('/signin')
+  assert.equal(p.events.navigation, undefined)
+  assert.deepEqual(p.sent, [null, 4, null].map(n => ['unread', n]))
+})
+
+test('Discord の起動からチャンネルへ移動し、head の消失と再作成を追う', () => {
+  const p = page('discord', 'https://discord.com/app', 'Discord')
+  assert.deepEqual(p.sent, [])
+  p.go('/channels/@me')
+  p.document.head = null
+  p.document.title = ''
+  p.events.root()
+  assert.equal(p.events.mutation, undefined)
+  p.document.head = {}
+  p.document.title = '(3) Discord'
+  p.events.root()
+  p.title('(2) Discord')
+  p.go('/login')
+  p.title('(7) Discord')
+  assert.deepEqual(p.sent, [0, null, 3, 2, null].map(n => ['unread', n]))
+})
+
+test('Discord の通知 API が差し替えられなくても題名の監視を続ける', () => {
+  const p = page('discord', 'https://discord.com/login', '(2) Discord')
+  Object.freeze(p.world.MediaDevices.prototype)
+  Object.defineProperty(p.world, 'Notification', { writable: false, configurable: false })
+  p.go('/channels/@me')
+  assert.equal(p.world.Notification, p.Notification)
+  p.title('(1) Discord')
+  p.go('/login')
+  assert.deepEqual(p.sent, [2, 1, null].map(n => ['unread', n]))
+})
+
 test('ログイン画面では通知を変更しない。ページ内の移動で付け外しする', async () => {
   const p = page('discord', 'https://discord.com/login', 'Discord')
   assert.equal(p.world.Notification, p.Notification)
@@ -219,6 +265,15 @@ test('ミュート中は通常通知と永続通知を止め、解除後は未�
   await send()
   assert.equal(p.Notification.created, 1)
   assert.deepEqual(p.sent.map(([name]) => name), ['unread', 'notification'])
+})
+
+test('停止期限を過ぎたら解除 IPC が遅れても通知を受け取る', () => {
+  const p = page('discord', discord, 'Discord', { muted: Date.now() + 60000 })
+  new p.world.Notification('before')
+  assert.equal(p.Notification.created, 0)
+  p.events.mute({}, Date.now() - 1)
+  new p.world.Notification('after')
+  assert.equal(p.Notification.created, 1)
 })
 
 test('オンライン復帰は本体の実イベントだけを報告する', () => {
