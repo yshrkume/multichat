@@ -13,8 +13,15 @@ let items = []
 let active
 let editing = false
 let afterExpand
+let query = ''
 
 const titles = new Map(Array.from(kind.options, option => [option.value, option.text]))
+let multiple = new Set()
+
+function setText(element, value) {
+  if (element.textContent !== value) element.textContent = value
+}
+
 function expanded(callback) {
   if (!document.body.classList.contains('compact')) return callback()
   if (!afterExpand) action({ type: 'compact' })
@@ -23,7 +30,8 @@ function expanded(callback) {
 
 function configure(id) {
   const item = items.find(item => item.id === id)
-  find('#settings-heading').textContent = titles.get(item.kind) + ' の設定'
+  const number = multiple.has(item.kind) ? item.number : null
+  find('#settings-heading').textContent = titles.get(item.kind) + (number ? ' ' + number : '') + ' の設定'
   const name = find('#name')
   name.value = item.label
   name.setCustomValidity('')
@@ -58,13 +66,18 @@ function makeRow({ id, kind }) {
     select.scrollIntoView({ block: 'nearest' })
     action({ type: 'select', id })
   }
-  more.onclick = () => expanded(() => configure(id))
+  more.onclick = () => expanded(() => {
+    const opener = editing ? select : more
+    opener.focus()
+    configure(id)
+  })
   select.oncontextmenu = event => {
     event.preventDefault()
     more.click()
   }
   for (const [button, step] of [[up, -1], [down, 1]]) {
     button.onclick = () => {
+      button.focus()
       const to = items.findIndex(item => item.id === id) + step
       action({ type: 'move', id, to })
     }
@@ -72,66 +85,88 @@ function makeRow({ id, kind }) {
   return row
 }
 
+function identityOf(item) {
+  return multiple.has(item.kind) ? titles.get(item.kind) + ' ' + item.number : ''
+}
+
 function render() {
-  const query = search.value.trim().normalize('NFKC').toLowerCase()
   if (items.length < 2 || query) editing = false
   edit.hidden = items.length < 2 || Boolean(query)
-  edit.textContent = editing ? '完了' : '並べ替え'
+  setText(edit, editing ? '完了' : '並べ替え')
+  edit.setAttribute('aria-pressed', String(editing))
   document.body.classList.toggle('editing', editing)
   reload.disabled = !items.some(item => item.id === active)
   find('#empty').hidden = items.length !== 0
   const rows = new Map(Array.from(list.children, row => [row.dataset.id, row]))
+  const exact = query && items.find(item => identityOf(item).normalize('NFKC').toLowerCase() === query)
   items.forEach((item, index) => {
     const { id, label, kind, status, unread, muted } = item
     const row = rows.get(id) ?? makeRow(item)
     rows.delete(id)
     const [select, up, down, more] = row.children
-    const [, name, bell, badge, shortcut, detail] = select.children
-    row.hidden = ![label, titles.get(kind)].some(text => text.normalize('NFKC').toLowerCase().includes(query))
+    const [, name, bell, badge, shortcut, detail, account] = select.children
+    const number = multiple.has(item.kind) ? item.number : null
+    const identity = identityOf(item)
+    const description = identity && identity !== label ? label + '（' + identity + '）' : label
+    account.hidden = !number
+    setText(account, String(number ?? ''))
+    row.hidden = exact ? item !== exact : ![label, titles.get(kind), identity].some(text => text.normalize('NFKC').toLowerCase().includes(query))
     select.draggable = items.length > 1 && !query
     const message = status
     const count = unread === null ? '未読数を取得できません' : '未読' + unread + '件'
-    shortcut.textContent = index < 9 ? '⌘' + (index + 1) : ''
-    select.title = [label, shortcut.textContent, muted && '通知をミュート中', count, message].filter(Boolean).join('、')
+    setText(shortcut, index < 9 ? '⌘' + (index + 1) : '')
+    select.title = [description, shortcut.textContent, muted && '通知をミュート中', count, message].filter(Boolean).join('、')
     select.setAttribute('aria-label', select.title)
     select.setAttribute('aria-current', String(id === active))
-    name.textContent = label
+    setText(name, label)
     bell.toggleAttribute('hidden', !muted)
     badge.hidden = !unread || editing
-    badge.textContent = unread > 999 ? '999+' : String(unread)
-    detail.textContent = [message, unread === null && (editing ? '未読数不明' : '未読数を取得できません')].filter(Boolean).join('・')
+    setText(badge, unread > 999 ? '999+' : String(unread))
+    setText(detail, [message, unread === null && (editing ? '未読数不明' : '未読数を取得できません')].filter(Boolean).join('・'))
     detail.hidden = !detail.textContent
     up.hidden = down.hidden = !editing
+    const focused = document.activeElement
     up.disabled = index === 0
     down.disabled = index === items.length - 1
-    up.setAttribute('aria-label', label + 'を上へ移動')
-    down.setAttribute('aria-label', label + 'を下へ移動')
-    more.title = label + 'の設定'
+    if (focused === up && up.disabled) down.focus()
+    if (focused === down && down.disabled) up.focus()
+    up.setAttribute('aria-label', description + 'を上へ移動')
+    down.setAttribute('aria-label', description + 'を下へ移動')
+    more.title = description + 'の設定'
     more.setAttribute('aria-label', more.title)
     const before = list.children[index] ?? null
     if (!row.isConnected) list.insertBefore(row, before)
     else if (row !== before) list.moveBefore(row, before)
   })
   for (const row of rows.values()) row.remove()
+  if (document.activeElement.closest('li[hidden]')) search.focus()
   find('#no-results').hidden = !query || Boolean(find('li:not([hidden])'))
 }
 
 function clearFilter() {
-  if (!search.value) return
+  if (!search.value && !query) return
+  query = ''
   search.value = ''
   render()
 }
 
 onState(state => {
   const changed = active !== state.active || Boolean(state.compact) !== document.body.classList.contains('compact')
-  if (changed) search.value = ''
+  if (changed) query = search.value = ''
   if (state.compact) editing = false
   document.body.classList.toggle('compact', Boolean(state.compact))
   compact.title = state.compact ? 'サイドバーを展開' : 'サイドバーを折りたたむ'
   compact.setAttribute('aria-label', compact.title)
+  const moved = editing && items.some((item, index) => item.id !== state.items[index]?.id)
+  const added = items.length !== state.items.length
   items = state.items
+  if (added) {
+    const groups = Map.groupBy(items, item => item.kind)
+    multiple = new Set([...groups].filter(([, group]) => group.length > 1).map(([kind]) => kind))
+  }
   active = state.active
   render()
+  if (moved) list.querySelector(':focus')?.scrollIntoView({ block: 'nearest' })
   if (changed) find('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
   if (afterExpand && !state.compact) {
     const callback = afterExpand
@@ -144,21 +179,30 @@ compact.onclick = () => action({ type: 'compact' })
 edit.onclick = () => {
   editing = !editing
   render()
+  if (editing) find('[aria-current="true"]')?.focus()
+  else edit.focus()
 }
 reload.onclick = () => action({ type: 'reload', id: active })
 
 function focusSearch() {
   if (find('dialog[open]')) return
   expanded(() => {
+    if (editing) edit.click()
     search.focus()
     search.select()
   })
 }
 onSearch(focusSearch)
 find('#open-search').onclick = focusSearch
-search.oninput = render
+function filter(event) {
+  if (event.isComposing) return
+  query = search.value.trim().normalize('NFKC').toLowerCase()
+  render()
+}
+search.oninput = filter
+search.addEventListener('compositionend', filter)
 document.onkeydown = event => {
-  if (event.isComposing || find('dialog[open]') || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.isComposing || event.keyCode === 229 || find('dialog[open]') || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
     if (editing) edit.click()
@@ -172,6 +216,7 @@ document.onkeydown = event => {
   if (event.key === 'Enter') {
     event.preventDefault()
     const choice = target === search ? buttons[0] : target
+    choice?.focus()
     choice?.click()
     return
   }

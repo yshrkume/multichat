@@ -53,8 +53,10 @@ async function run() {
   assert.equal(new Set(services().map(w => w.getOSProcessId())).size, count)
   const renamed = () => js('document.querySelector("li:nth-child(5) .service").title.includes("仕事用") && document.querySelector("li:nth-child(5) .service").title.includes("ミュート")')
   const command = label => Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || []).find(i => i.label === label).click()
+  const accountNumbers = () => js('Array.from(document.querySelectorAll(".account:not([hidden])"), n => n.textContent)')
   const paused = () => Menu.getApplicationMenu().items.some(i => i.label === '通知（停止中）')
   if (pass === 'restore') {
+    assert.deepEqual(await accountNumbers(), ['1', '1', '2', '2'])
     assert.ok(paused())
     command('通知を再開')
     assert.ok(!paused())
@@ -65,6 +67,16 @@ async function run() {
     console.log('PASS restored order, selection and isolated accounts')
     return
   }
+  const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))
+  await discord.loadURL('https://discord.com/channels/@me')
+  const discordBadge = () => js('document.querySelector("[data-id=discord] .badge").innerText')
+  await until('Discord initial count', async () => await discordBadge() === '7')
+  await discord.executeJavaScript('document.head.replaceWith(document.createElement("head"))')
+  await discord.executeJavaScript('document.title = "(23) Discord"')
+  await until('Discord replacement head', async () => await discordBadge() === '23')
+  await discord.executeJavaScript('history.pushState({}, "", "/login")')
+  await until('Discord sign-out', () => js('document.querySelector("[data-id=discord] .badge").hidden'))
+  console.log('PASS Discord title replacement and logout')
   const slack = services().find(w => w.getURL() === 'https://slack.com/signin')
   // ページ内から件数を通知できないときでも、クライアントのタイトルで補える。
   slack.ipc.removeAllListeners('unread')
@@ -148,9 +160,22 @@ async function run() {
   await click('#edit')
   await click('li:last-child button:nth-child(2)')
   await until('move account', async () => (await ids())[4] === added)
+  await click('li:nth-child(5) .down')
+  await until('focus moves off disabled control', () => js('document.activeElement.matches("li:last-child .up")'))
+  await click('li:last-child .up')
+  await until('move back', async () => (await ids())[4] === added)
   await click('#edit')
   await click('li:nth-child(5) .service')
   await until('select second Gmail', async () => await selected() === added)
+  await click('li:nth-child(5) button:last-child')
+  await js('document.querySelector("#name").value = "Gmail 10"')
+  await click('#save')
+  await until('ambiguous alias', () => js('document.querySelector("li:nth-child(5) .service").title.includes("Gmail 10")'))
+  command('サービスを検索')
+  await until('alias search', () => js('document.activeElement.id === "search"'))
+  await sidebar.insertText('Ｇｍａｉｌ　１')
+  assert.deepEqual(await js('Array.from(document.querySelectorAll("li:not([hidden])"), row => row.dataset.id)'), ['gmail'])
+  await js('document.querySelector("#search").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
   await click('li:nth-child(5) button:last-child')
   await js('document.querySelector("#name").value = "仕事用"')
   await click('#mute')
@@ -168,9 +193,15 @@ async function run() {
   }
   await click('#compact')
   await until('compact', () => win.contentView.children.every(view => view.getBounds().x === 64))
+  assert.deepEqual(await accountNumbers(), ['1', '1', '2', '2'])
   await capture('compact', 64)
   command('サービスを検索')
   await until('search focus', () => js('document.activeElement.id === "search"'))
+  await sidebar.insertText('Ｇｍａｉｌ ２')
+  await until('exact account number', () => js('document.querySelector("li:not([hidden])")?.dataset.id === ' + JSON.stringify(added)))
+  await js('document.querySelector("#search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }))')
+  assert.notEqual(await selected(), added)
+  await js('document.querySelector("#search").select()')
   await sidebar.insertText('仕事')
   await until('filtered', () => js('document.querySelectorAll("li:not([hidden])").length === 1'))
   sidebar.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
@@ -192,6 +223,18 @@ async function run() {
   assert.ok(paused())
   assert.equal(await gmail.executeJavaScript('Notification.permission'), 'denied')
   command('通知を再開')
+  assert.equal(await gmail.executeJavaScript('Notification.permission'), 'granted')
+  assert.equal(await second.executeJavaScript('Notification.permission'), 'denied')
+  command('15分すべての通知を停止')
+  // Advance only the verification process clock, never the Mac's system time.
+  const now = Date.now
+  try {
+    Date.now = () => now() + 16 * 60000
+    powerMonitor.emit('resume')
+    assert.ok(!paused())
+  } finally {
+    Date.now = now
+  }
   assert.equal(await gmail.executeJavaScript('Notification.permission'), 'granted')
   assert.equal(await second.executeJavaScript('Notification.permission'), 'denied')
   command('1時間すべての通知を停止')
