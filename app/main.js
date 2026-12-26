@@ -4,13 +4,13 @@ const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, powerMonitor
 const fs = require('node:fs')
 const path = require('node:path')
 const { services, startURL, navigation, allowed } = require('./services')
-const { load, save, add, move, label } = require('./state')
+const { load, save, add, move, label, rename } = require('./state')
 const notifications = require('./notifications')
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'multichat', privileges: { standard: true, secure: true } }
 ])
-const sidebar = 216
+const sidebarWidth = () => state.compact ? 64 : 216
 const dir = app.getPath('userData')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 app.commandLine.appendSwitch('disable-gpu-rasterization')
@@ -42,13 +42,14 @@ function publish() {
   if (quitting || win.isDestroyed()) return
   const items = state.items.map(item => {
     const { unread, status } = views.get(item.id)
-    return { id: item.id, kind: item.kind, label: label(item), unread, status }
+    return { id: item.id, kind: item.kind, label: label(item), muted: !!item.muted, unread, status }
   })
   app.setBadgeCount(items.reduce((sum, item) => sum + (item.unread ?? 0), 0))
-  if (sidebarReady) win.webContents.send('state', { items, active: state.active })
+  if (sidebarReady) win.webContents.send('state', { items, active: state.active, compact: state.compact })
 }
 
 function layout() {
+  const sidebar = sidebarWidth()
   const [width, height] = win.getContentSize()
   for (const { view } of views.values()) view.setBounds({ x: sidebar, y: 0, width: width - sidebar, height })
 }
@@ -90,16 +91,48 @@ function step(direction) {
   select(items[(index + direction + items.length) % items.length].id)
 }
 
+function compact(value) {
+  state.compact = value
+  layout()
+  changed()
+  publish()
+}
+
+function search() {
+  showWindow()
+  if (state.compact) compact(false)
+  win.webContents.focus()
+  win.webContents.send('search')
+}
+
 function menu() {
+  const current = () => views.get(state.active).view.webContents
+  const history = () => current().navigationHistory
+  function zoom(delta) {
+    const wc = current()
+    wc.zoomLevel = delta ? Math.max(-3, Math.min(5, wc.zoomLevel + delta)) : 0
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' }, { role: 'editMenu' },
+    { label: '表示', submenu: [
+      { label: 'サイドバーの幅を切り替える', accelerator: 'Cmd+Alt+S', click: () => compact(!state.compact) },
+      { label: '拡大', accelerator: 'Cmd+=', click: () => zoom(1) },
+      { label: '縮小', accelerator: 'Cmd+-', click: () => zoom(-1) },
+      { label: '実際のサイズ', accelerator: 'Cmd+0', click: () => zoom(0) },
+      { role: 'togglefullscreen' }
+    ] },
     { label: 'サービス', submenu: [
+      { label: 'サービスを検索', accelerator: 'Cmd+Alt+K', click: search },
+      { type: 'separator' },
       ...state.items.map((item, index) => ({
         label: label(item), accelerator: index < 9 ? `Cmd+${index + 1}` : undefined, click: () => select(item.id)
       })),
       { type: 'separator' },
       { label: '前のサービス', accelerator: 'Cmd+Shift+[', click: () => step(-1) },
       { label: '次のサービス', accelerator: 'Cmd+Shift+]', click: () => step(1) },
+      { label: '戻る', accelerator: 'Cmd+[', click: () => history().goBack() },
+      { label: '進む', accelerator: 'Cmd+]', click: () => history().goForward() },
+      { label: '開始ページを開く', click: () => reload(views.get(state.active), true) },
       { label: '再読み込み', accelerator: 'Cmd+R', click: () => reload(views.get(state.active)) }
     ] },
     { role: 'windowMenu' }
@@ -135,12 +168,12 @@ function wireLinks(service, wc) {
   })
 }
 
-function reload(service) {
+function reload(service, home = false) {
   const wc = service.view.webContents
   if (quitting || wc.isDestroyed()) return
   clearTimeout(service.retry)
   service.retry = null
-  if (wc.getURL()) wc.reload()
+  if (!home && wc.getURL()) wc.reload()
   else wc.loadURL(startURL(service)).catch(() => {}) // did-fail-load で再試行する
 }
 
@@ -159,14 +192,14 @@ function openService(item) {
   ses.setPermissionCheckHandler((_wc, permission, source) => allowed(origin, permission, source))
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const source = details.securityOrigin ?? (details.isMainFrame ? wc?.mainFrame.origin : details.requestingUrl)
-    callback(allowed(origin, permission, source))
+    callback(!(permission === 'notifications' && item.muted) && allowed(origin, permission, source))
   })
   ses.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true })
-  notifications(ses, origin, () => select(id))
+  notifications(ses, origin, () => select(id), () => !!item.muted)
 
   const view = new WebContentsView({ webPreferences: {
     session: ses, preload: path.join(__dirname, 'service-preload.js'),
-    additionalArguments: [`--service-kind=${kind}`, `--service-id=${id}`],
+    additionalArguments: [`--service-kind=${kind}`, `--service-id=${id}`, `--muted=${item.muted ? 1 : 0}`],
     sandbox: true, contextIsolation: true, focusOnNavigation: false
   } })
   const service = { ...item, view, unread: null, status: '読み込み中', failures: 0 }
@@ -175,8 +208,18 @@ function openService(item) {
   win.contentView.addChildView(view)
   const wc = view.webContents
   wireLinks(service, wc)
+  wc.on('dom-ready', () => wc.send('mute', !!item.muted))
+  wc.on('unresponsive', () => {
+    service.status = '応答なし'
+    publish()
+  })
+  wc.on('responsive', () => {
+    if (service.status !== '応答なし') return
+    service.status = ''
+    publish()
+  })
   wc.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.alt) return
+    if (input.type !== 'keyDown' || input.alt || input.isComposing) return
     if (input.control && !input.meta && input.key === 'Tab') {
       event.preventDefault()
       step(input.shift ? -1 : 1)
@@ -223,6 +266,26 @@ function action(event, data) {
       sidebarReady = true
       publish()
       break
+    case 'compact':
+      compact(!state.compact)
+      break
+    case 'rename':
+    case 'mute': {
+      const item = state.items.find(entry => entry.id === data.id)
+      if (!item) return
+      if (data.type === 'rename') {
+        if (!rename(item, data.name)) return
+        menu()
+      } else {
+        if (item.muted) delete item.muted
+        else item.muted = true
+        const wc = views.get(item.id).view.webContents
+        if (!wc.isDestroyed() && !wc.isCrashed()) wc.send('mute', !!item.muted)
+      }
+      persist()
+      publish()
+      break
+    }
     case 'select':
       select(data.id)
       break
@@ -242,6 +305,7 @@ function action(event, data) {
       layout()
       menu()
       select(item.id)
+      persist()
       break
     }
   }
