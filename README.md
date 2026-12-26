@@ -6,7 +6,6 @@ Ferdium より速く、省メモリで、長く安定し、ブラウザエンジ
 - 仕様と合格基準: [docs/brief.md](docs/brief.md)
 - 開発のルール: [AGENTS.md](AGENTS.md)
 - 検査: `scripts/check`（CI も同じものを動かす）
-- CI の runner の設置と修復: `scripts/runner-setup`
 
 ## 使い方
 

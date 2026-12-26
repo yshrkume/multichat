@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Run all offline CI checks under one build lock."""
+"""Run the offline checks under one build lock.
+
+  usage: scripts/check [bench|machine-lock|swift|release|static|app]...   (default: all)
+
+static and app also run on Linux. The others need macOS.
+"""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -47,7 +53,7 @@ def static_checks():
         sys.exit("check: found no shell scripts")
     run("shellcheck", "--", *shell)
     run("actionlint")
-    run("plutil", "-lint", "release/entitlements.plist")
+    plistlib.loads(Path("release/entitlements.plist").read_bytes())
 
 
 def swift_checks():
@@ -60,22 +66,31 @@ def swift_checks():
         run(work / "probe")
 
 
-def tests():
-    run("npm", "--prefix", "release", "ls", "--package-lock-only", "--offline", "--all", "--ignore-scripts", "--silent")
+def release_checks():
     run("python3", "-m", "unittest", "discover", "-s", "bench/targets/tests")
     run("python3", "-m", "unittest", "discover", "-s", "release/tests")
+
+
+def app_checks():
+    run("npm", "--prefix", "release", "ls", "--package-lock-only", "--offline", "--all", "--ignore-scripts", "--silent")
     run("node", "--test", "tests/*.test.js")
 
 
+checks = {
+    "bench": lambda: run("python3", "-m", "unittest", "discover", "-s", "bench/tests", "-t", "bench"),
+    "machine-lock": lambda: run("scripts/test-machine-lock"),
+    "swift": swift_checks,
+    "release": release_checks,
+    "static": static_checks,
+    "app": app_checks,
+}
+names = sys.argv[1:] or list(checks)
+if unknown := set(names) - set(checks):
+    sys.exit(f"check: unknown {', '.join(sorted(unknown))}\n{__doc__}")
+
 # Keep the lock until every job has exited, including when one of them fails.
 with ThreadPoolExecutor(max_workers=4) as pool:
-    jobs = {
-        "bench": pool.submit(run, "python3", "-m", "unittest", "discover", "-s", "bench/tests", "-t", "bench"),
-        "machine-lock": pool.submit(run, "scripts/test-machine-lock"),
-        "swift": pool.submit(swift_checks),
-        "static": pool.submit(static_checks),
-        "tests": pool.submit(tests),
-    }
+    jobs = {name: pool.submit(checks[name]) for name in names}
     for name, job in jobs.items():
         job.result()
         print(f"ok {name}")

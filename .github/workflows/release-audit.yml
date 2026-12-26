@@ -8,10 +8,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Hosted runners are not shared, so release/run takes no machine lock.
+  MULTICHAT_LOCK: build
+
 jobs:
   audit:
-    runs-on: [self-hosted, macmini]
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         id: checkout
@@ -22,4 +26,4 @@ jobs:
       - name: Audit locked packaging dependencies
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         working-directory: release
-        run: ../scripts/machine-lock build -- npm audit --package-lock-only --include=dev --ignore-scripts --audit-level=low
+        run: npm audit --package-lock-only --include=dev --ignore-scripts --audit-level=low

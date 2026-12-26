@@ -12,24 +12,59 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Hosted runners are not shared, so scripts/check takes no machine lock.
+  MULTICHAT_LOCK: build
+
 jobs:
-  # The one check branch protection requires. If you split it, keep an aggregate job named ci.
-  # It runs on the Mac mini (scripts/runner-setup) as _ghrunner, which has no GUI session and
-  # no signing keys: drive the real app with the verification skill, not here.
-  ci:
-    runs-on: [self-hosted, macmini]
-    # scripts/check waits while a measurement holds the machine lock.
-    timeout-minutes: 60
+  # Never use a self-hosted runner here: a pull request from a fork could run code on it.
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.plan.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check commit subjects
-        if: github.event_name == 'pull_request'
+      - name: Check commit subjects and find out whether macOS checks are needed
+        id: plan
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: scripts/commit-subjects "$BASE..$HEAD"
-      - name: Run repository checks
-        run: scripts/check
+        run: |
+          macos=true
+          if [ -n "$BASE" ]; then
+            scripts/commit-subjects "$BASE..$HEAD"
+            if git diff --quiet "$BASE...$HEAD" -- bench release scripts .github/workflows/checks.yml; then macos=false; fi
+          fi
+          echo "macos=$macos" | tee -a "$GITHUB_OUTPUT"
+      - name: Install actionlint
+        run: |
+          curl -fsSL -o /tmp/actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz' | sha256sum -c
+          sudo tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
+      - run: scripts/check static app
+
+  macos:
+    needs: linux
+    if: needs.linux.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check bench machine-lock swift release
+
+  # The one check branch protection requires, so renaming a job never breaks protection.
+  ci:
+    needs: [linux, macos]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - name: Fail if any job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
