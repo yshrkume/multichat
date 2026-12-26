@@ -7,7 +7,20 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p evidence/raw/daily
 out=$(mktemp -d "$PWD/evidence/raw/daily/run.XXXXXXXX")
 echo "$out"
-cp -R app "$tmp/"
+if [ "$#" -eq 0 ]; then set -- current; fi
+if [ "$*" = current ]; then
+  cp -R app "$tmp/"
+else
+  for policy do
+    case "$policy" in
+      previous|resident|timers|cache) ;;
+      *) echo 'Use run current or run previous resident timers cache' >&2; exit 2 ;;
+    esac
+  done
+  # 比較用の4案だけは 0.1.1 の同じソースを使う。
+  git archive 6d41ae03e99cb3dba91f29ec02d2d2eb8c38d7b7 app >"$tmp/source.tar"
+  tar -xf "$tmp/source.tar" -C "$tmp"
+fi
 cp bench/daily/daily.js bench/page/index.html "$tmp/app/"
 node -e "const file = process.argv[1]; const pkg = require(file); pkg.main = 'daily.js'; require('node:fs').writeFileSync(file, JSON.stringify(pkg))" "$tmp/app/package.json"
 rsync -a --exclude=node_modules --exclude=dist release/ "$tmp/release/"
@@ -17,7 +30,6 @@ if [ -f "release/dist/$archive" ]; then cp "release/dist/$archive" "$tmp/release
 scripts/machine-lock build -- "$tmp/release/run" build --verify >"$out/build.log" 2>&1
 export PYTHONPATH="$PWD/bench"
 scripts/machine-lock build -- python3 -c 'from benchlib.probe import build; build()'
-if [ "$#" -eq 0 ]; then set -- previous resident timers current; fi
 for count in 7 12; do
   for policy do
     scripts/machine-lock measure -- python3 bench/daily/measure.py "$tmp" "$out" "$count" "$policy"

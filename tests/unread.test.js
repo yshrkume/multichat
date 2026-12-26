@@ -9,7 +9,6 @@ const vm = require('node:vm')
 function page(kind, url, title, { worker = false, frame = false, id = 'one', muted = false } = {}) {
   const events = {}
   const sent = []
-  const layout = []
   const location = new URL(url)
   const on = (name, fn) => { events[name] = fn }
   class Notification {
@@ -27,7 +26,6 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   const document = {
     title, head: {}, body: {}, documentElement: { scrollWidth: 640, scrollHeight: 900 },
     querySelector: () => null, querySelectorAll: () => [],
-    elementFromPoint: () => layout.push('layout')
   }
   class WebSocket {
     addEventListener(name, fn) { this[name] = fn }
@@ -41,11 +39,6 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   world.top = frame ? { location } : world
   const electron = {
     ipcRenderer: { on, sendSync: () => muted, send: (...args) => sent.push(structuredClone(args)) },
-    webFrame: {
-      insertCSS(css) { layout.push(css); return 'key' },
-      removeInsertedCSS: key => layout.push(key),
-      clearCache: () => layout.push('clear')
-    },
     contextBridge: {
       executeInMainWorld: ({ func, args }) => vm.runInNewContext('(' + func.toString() + ')', world)(...args)
     }
@@ -66,7 +59,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   })
   events.DOMContentLoaded?.()
   return {
-    world, events, document, sent, layout, Notification,
+    world, events, document, sent, Notification,
     title(text) { document.title = text; events.mutation() },
     go(path) { location.pathname = path; events.currententrychange() }
   }
@@ -228,23 +221,13 @@ test('ミュート中は通常通知と永続通知を止め、解除後は未�
   assert.deepEqual(p.sent.map(([name]) => name), ['unread', 'notification'])
 })
 
-test('オンライン復帰を報告し、隠れているサービス本体だけでメモリを解放する', () => {
+test('オンライン復帰は本体の実イベントだけを報告する', () => {
   const p = page('discord', discord, 'Discord')
   p.events.online({ isTrusted: false })
   p.events.online({ isTrusted: true })
   assert.deepEqual(p.sent, [['unread', 0], ['online']])
-  p.events.trim({}, true)
-  assert.deepEqual(p.layout, [])
-  p.document.hidden = true
-  p.events.trim({}, true)
-  assert.match(p.layout[0], /min-width: 640px .*min-height: 900px/)
-  assert.deepEqual(p.layout.slice(1), ['layout', 'key', 'clear'])
-  assert.equal(p.sent.at(-1)[0], 'trimmed')
-  p.go('/login')
-  p.events.trim({}, true)
-  assert.equal(p.layout.length, 4)
   const frame = page('discord', discord, 'Discord', { frame: true })
-  assert.equal(frame.events.trim, undefined)
+  assert.equal(frame.events.online, undefined)
   assert.deepEqual(frame.sent, [])
 })
 

@@ -1,6 +1,6 @@
 'use strict'
 
-const { contextBridge, ipcRenderer, webFrame } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
 
 const argument = name => process.argv.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
 const kind = argument('--service-kind')
@@ -293,20 +293,4 @@ if (self === top) {
     resume()
   })
   ipcRenderer.on('resume', resume)
-  ipcRenderer.on('trim', (_event, layout) => {
-    if (!document.hidden || !atHome()) return
-    const start = performance.now()
-    if (layout && document.body) {
-      // スクロール位置を保ち、隠れている間だけレイアウトを捨てる。次の描画時に再構築される。
-      const { scrollWidth, scrollHeight } = document.documentElement
-      const key = webFrame.insertCSS(`html { min-width: ${scrollWidth}px !important; min-height: ${scrollHeight}px !important } body { display: none !important }`, { cssOrigin: 'user' })
-      try {
-        document.elementFromPoint(0, 0)
-      } finally {
-        webFrame.removeInsertedCSS(key)
-      }
-    }
-    webFrame.clearCache()
-    ipcRenderer.send('trimmed', performance.now() - start)
-  })
 }

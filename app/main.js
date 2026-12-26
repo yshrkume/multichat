@@ -53,14 +53,6 @@ function layout() {
   for (const { view } of views.values()) view.setBounds({ x: sidebar, y: 0, width: width - sidebar, height })
 }
 
-function trimLater(service) {
-  clearTimeout(service.trim)
-  service.trim = setTimeout(() => {
-    const wc = service.view.webContents
-    if (!wc.isDestroyed() && !wc.isCrashed() && service.id !== state.active) wc.send('trim', false)
-  }, 10000)
-}
-
 function showWindow() {
   if (win.isMinimized()) win.restore()
   win.show()
@@ -71,12 +63,10 @@ function select(id) {
   if (!service || quitting) return
   const previous = views.get(state.active)
   state.active = id
-  clearTimeout(service.trim)
   win.contentView.addChildView(service.view)
   service.view.setVisible(true)
   if (previous !== service) {
     previous.view.setVisible(false)
-    trimLater(previous)
     changed()
   }
   showWindow()
@@ -266,7 +256,6 @@ function openService(item) {
     if (service.retry) return
     service.failures = 0
     service.status = ''
-    if (id !== state.active) trimLater(service)
     publish()
   })
   reload(service)
