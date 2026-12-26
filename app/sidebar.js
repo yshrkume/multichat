@@ -15,15 +15,6 @@ let editing = false
 let afterExpand
 
 const titles = new Map(Array.from(kind.options, option => [option.value, option.text]))
-const statuses = new Map([
-  ['loading', '読み込み中'],
-  ['reconnecting', '再接続中'],
-  ['recovering', '復旧中'],
-  ['offline', 'オフライン'],
-  ['error', '接続エラー'],
-  ['ready', ''], ['online', ''], ['connected', ''], ['ok', ''],
-])
-
 function expanded(callback) {
   if (!document.body.classList.contains('compact')) return callback()
   if (!afterExpand) action({ type: 'compact' })
@@ -35,10 +26,18 @@ function configure(id) {
   find('#settings-heading').textContent = titles.get(item.kind) + ' の設定'
   const name = find('#name')
   name.value = item.label
+  name.setCustomValidity('')
+  name.oninput = () => name.setCustomValidity('')
   find('#mute').checked = item.muted
   find('#rename').onsubmit = event => {
     event.preventDefault()
-    if (name.value.trim() !== item.label) action({ type: 'rename', id, name: name.value.trim() })
+    const label = name.value.trim().normalize()
+    if (Array.from(label).length > 40 || /[\p{Cc}\p{Bidi_Control}]/u.test(label)) {
+      name.setCustomValidity('表示名は制御文字を含めず、40文字以内で入力してください。')
+      name.reportValidity()
+      return
+    }
+    if (label !== item.label) action({ type: 'rename', id, name: label })
     if (find('#mute').checked !== item.muted) action({ type: 'mute', id })
     settings.close()
   }
@@ -90,7 +89,7 @@ function render() {
     const [, name, bell, badge, shortcut, detail] = select.children
     row.hidden = ![label, titles.get(kind)].some(text => text.normalize('NFKC').toLowerCase().includes(query))
     select.draggable = items.length > 1 && !query
-    const message = statuses.get(status) ?? status
+    const message = status
     const count = unread === null ? '未読数を取得できません' : '未読' + unread + '件'
     shortcut.textContent = index < 9 ? '⌘' + (index + 1) : ''
     select.title = [label, shortcut.textContent, muted && '通知をミュート中', count, message].filter(Boolean).join('、')
@@ -229,7 +228,7 @@ nav.ondrop = event => {
 }
 list.ondragend = () => {
   clearDrop()
-  dragging.classList.remove('dragging')
+  dragging?.classList.remove('dragging')
   dragging = null
 }
 
@@ -250,7 +249,7 @@ dialog.querySelector('form').onsubmit = event => {
   event.preventDefault()
   const slug = workspace.disabled ? '' : workspace.value.trim().toLowerCase()
     .replace(/^https?:\/\//, '').replace(/\.slack\.com\/?$/, '')
-  if (!workspace.disabled && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(slug)) {
+  if (!workspace.disabled && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug)) {
     workspace.setCustomValidity('ワークスペースの英数字とハイフンの部分を入力してください。')
     workspace.reportValidity()
     return
