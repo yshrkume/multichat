@@ -81,7 +81,7 @@ To build an app for `/Applications`, you need macOS 27 and a Developer ID Applic
 | Reload the page | ⌘R |
 | Add an account | **＋** at the bottom of the sidebar |
 | Rename, mute, reorder, or change the icon background | Right-click the icon |
-| Move the window | Drag an empty part of the icon column, or the thin border around the page |
+| Move the window | Drag an empty part of the icon column, or the thin border around the page. In 0.4.3 and earlier, drag the title bar. |
 | Quit | ⌘Q. Closing the window keeps Multichat running. |
 
 Search opens the column and shows each account's name and shortcut:
