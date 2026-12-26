@@ -1,10 +1,4 @@
 .DS_Store
-.build/
-build/
 dist/
 node_modules/
-DerivedData/
-*.xcuserstate
-# Raw captures can show private messages. Commit only reviewed summaries.
-evidence/raw/
 __pycache__/
