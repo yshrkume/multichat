@@ -20,7 +20,7 @@ body {
   width: 216px;
   height: 100vh;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: 100%;
   border-right: 1px solid var(--line);
 }
@@ -34,14 +34,11 @@ svg:not(.mark, .symbols) {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-header, footer, button, li, .actions, .domain, .option {
+footer, button, li, .actions, .domain {
   display: flex;
   align-items: center;
 }
-header, footer { justify-content: space-between; }
-header { padding: 9px 8px 6px; }
-h1, h2 { margin: 0; font-size: 14px; font-weight: 600; }
-h1 { margin: 0 auto 0 5px; }
+h2 { margin: 0; font-size: 14px; font-weight: 600; }
 button, input, select {
   color: inherit;
   font: inherit;
@@ -56,13 +53,11 @@ button:enabled:hover { background: var(--hover); }
 button:enabled:active { opacity: .65; }
 button:disabled { opacity: .35; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-#edit { color: var(--accent); font-size: 12px; }
-#compact, #reload, .filter, kbd, .muted { color: var(--muted); }
-.filter { position: relative; margin: 0 12px 9px; }
+.filter, kbd, .muted { color: var(--muted); }
+.filter { position: relative; margin: 10px 12px 9px; }
 .filter > svg { position: absolute; top: 6px; left: 7px; pointer-events: none; }
 #search { appearance: none; padding-left: 28px; color: var(--text); background: var(--hover); }
 #search::placeholder { color: var(--muted); }
-#open-search { display: none; }
 nav { overflow: auto; scrollbar-width: none; }
 nav p { margin: 20px 8px; text-align: center; color: var(--muted); line-height: 1.7; font-size: 12px; }
 ol { list-style: none; margin: 0; padding: 0 8px 6px; }
@@ -85,23 +80,13 @@ li:has([aria-current=true]) { background: var(--selected); font-weight: 600; }
   height: 28px;
   border-radius: 8px;
   background: white;
+  color: var(--brand);
   box-shadow: 0 1px 2px #0001, inset 0 0 0 1px #0001;
 }
-[data-kind=chatwork] { background: #e94243; }
-[data-kind=discord] { background: #5865f2; }
-.account {
-  position: absolute;
-  left: 2px;
-  top: 24px;
-  padding: 0 3px;
-  min-width: 15px;
-  text-align: center;
-  border-radius: 5px;
-  background: var(--accent);
-  color: light-dark(white, #14243a);
-  font: 700 10px/15px system-ui;
-  font-variant-numeric: tabular-nums;
-}
+[data-kind=chatwork] { --brand: #e94243; }
+[data-kind=discord] { --brand: #5865f2; }
+[data-tone=brand] { background: var(--brand); color: white; }
+[data-tone=black] { background: #0b0c0f; box-shadow: inset 0 0 0 1px #ffffff2b; }
 .label { grid-column: 2; margin-left: 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 svg.muted { grid-column: 3; width: 14px; height: 14px; margin-left: 3px; }
 .badge {
@@ -118,12 +103,6 @@ svg.muted { grid-column: 3; width: 14px; height: 14px; margin-left: 3px; }
 }
 kbd { grid-column: 5; font: 500 11px system-ui; font-variant-numeric: tabular-nums; text-align: right; }
 .status { grid-column: 2 / -1; margin-left: 9px; font-size: 11px; font-weight: 400; color: var(--warning); }
-.more { position: absolute; right: 4px; top: 7px; opacity: 0; }
-li:hover .more, .more:focus-visible { opacity: 1; }
-li:hover kbd, li:has(.more:focus-visible) kbd { visibility: hidden; }
-.editing :is(.more, .muted, kbd) { display: none; }
-.editing .service { grid-template-columns: 28px minmax(0, 1fr); }
-.up, .down { padding: 5px; }
 .dragging .service { opacity: .45; }
 .before::before, .after::after {
   content: '';
@@ -139,34 +118,69 @@ footer { border-top: 1px solid var(--line); padding: 8px; }
 footer button { gap: 8px; min-height: 32px; }
 #add svg { color: var(--accent); }
 
-.compact { width: 64px; }
-.compact :is(h1, #edit, #search, .filter > svg, kbd, .more, #add span) { display: none; }
-.compact header { justify-content: center; padding: 6px 0 2px; }
-.compact .filter { margin: 0 auto 4px; }
-.compact #open-search { display: flex; }
-.compact footer { flex-direction: column; padding: 4px; }
-.compact :is(header, footer, .filter) button { width: 44px; }
-.compact ol { padding-inline: 6px; }
-.compact li { margin-block: 2px; }
-.compact .service {
-  grid-template-columns: 100%;
-  justify-items: center;
-  padding: 3px 0 1px;
-}
-.compact .account { top: 16px; left: auto; right: -2px; }
-.compact .label { grid-column: 1; margin: 1px 0 0; max-width: 100%; font-size: 10px; }
-.compact .badge {
+/* 普段の見た目。名前は title で出す。 */
+.rail { width: 52px; padding-top: 6px; grid-template-rows: minmax(0, 1fr) auto; }
+.rail :is(.filter, .label, kbd, #add span) { display: none; }
+.rail ol { padding: 0; }
+.rail li { margin: 0; border-radius: 0; }
+.rail li.gap { margin-top: 14px; }
+.rail li:has([aria-current=true]) { background: light-dark(#17192618, #ffffff1c); }
+.rail li:has([aria-current=true]) .service::before {
+  content: '';
   position: absolute;
-  top: 0;
-  right: -2px;
-  min-width: 15px;
-  font: 600 10px/15px system-ui;
-  padding: 0 4px;
-  margin: 0;
+  left: 0;
+  width: 3px;
+  height: 26px;
+  border-radius: 0 3px 3px 0;
+  background: var(--text);
 }
-.compact .muted { position: absolute; top: 21px; left: -2px; border-radius: 4px; background: var(--surface); }
-.compact .status { position: absolute; left: 0; top: 1px; margin: 0; font-size: 0; }
-.compact .status::before { content: '!'; font: bold 12px system-ui; }
+.rail .service {
+  position: relative;
+  grid-template-columns: 34px;
+  justify-content: center;
+  height: 50px;
+  padding: 0;
+}
+.rail .mark { width: 34px; height: 34px; border-radius: 9px; }
+.rail :is(.badge, .status, svg.muted) {
+  position: absolute;
+  grid-area: auto;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+/* 桁が増えても列からはみ出さないよう、左へ伸ばす。 */
+.rail .badge { top: 1px; right: 2px; min-width: 16px; padding: 0 4px; font: 600 10px/16px system-ui; }
+.rail .status {
+  bottom: 4px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  font-size: 0;
+  text-align: center;
+  color: var(--surface);
+  background: var(--warning);
+}
+.rail .status::before { content: '!'; font: 700 11px/16px system-ui; }
+.rail .status.quiet {
+  top: 5px;
+  bottom: auto;
+  left: 38px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--muted);
+  background: var(--surface);
+}
+.rail .status.quiet::before { content: none; }
+.rail .badge:not([hidden]) ~ .quiet { display: none; }
+.rail svg.muted {
+  right: 4px;
+  bottom: 4px;
+  border-radius: 5px;
+  background: var(--surface);
+}
+.rail footer { justify-content: center; padding: 6px 0; }
+.rail #add { width: 40px; }
 
 dialog {
   margin: auto 8px;
@@ -181,8 +195,7 @@ dialog {
 dialog::backdrop { background: #10142038; }
 label { display: block; font-size: 12px; margin: 14px 0 5px; }
 .domain, select, #name, .actions button { border: 1px solid var(--line); border-radius: 7px; }
-input:not([type=checkbox]), select { width: 100%; min-width: 0; }
-#mute { margin: 0 6px 0 0; min-height: auto; }
+input, select { width: 100%; min-width: 0; }
 #suffix { color: var(--muted); padding-right: 7px; font-size: 12px; }
 .actions { justify-content: flex-end; gap: 6px; margin-top: 18px; }
 .actions [type=submit], .actions [type=submit]:hover {

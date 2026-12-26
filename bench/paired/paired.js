@@ -25,10 +25,9 @@ const urls = new Map(state.items.map(({ id }, i) => {
 }))
 services.startURL = ({ id }) => urls.get(id)
 state.active = state.items[0].id
-state.compact = false
-state.bounds = { x: 100, y: 60, width: 1496, height: 840 }
+state.bounds = { x: 100, y: 60, width: 1332, height: 840 }
 save(dataDir, state)
-app.once('browser-window-created', (_, win) => win.setContentSize(1496, 800))
+app.once('browser-window-created', (_, win) => win.setContentSize(1332, 800))
 ipcMain.on('trimmed', event => {
   fs.appendFileSync(log, JSON.stringify({ t: Date.now(), event: 'trimmed', pid: event.sender.getOSProcessId() }) + '\n')
 })

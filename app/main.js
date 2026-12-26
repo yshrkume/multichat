@@ -4,19 +4,22 @@ const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, powerMonitor
 const fs = require('node:fs')
 const path = require('node:path')
 const { slackTitleCount, services, startURL, navigation, allowed } = require('./services')
-const { load, save, add, move, label, rename } = require('./state')
+const { load, save, add, move, label, rename, tones, paint, toneOf } = require('./state')
 const notifications = require('./notifications')
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'multichat', privileges: { standard: true, secure: true } }
 ])
-const sidebarWidth = () => state.compact ? 64 : 216
+// 普段はアイコンだけの列にし、検索と入力の間だけ引き出しを開く。
+const RAIL = 52
+const DRAWER = 216
 const dir = app.getPath('userData')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 app.commandLine.appendSwitch('disable-gpu-rasterization')
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
 
 let win
+let drawer = false
 let state
 let quitting = false
 let sidebarReady = false
@@ -42,16 +45,17 @@ function publish() {
   if (quitting || win.isDestroyed()) return
   const items = state.items.map(item => {
     const { unread, status, titleCount } = views.get(item.id)
-    return { id: item.id, kind: item.kind, number: item.number ?? 1, label: label(item), muted: !!item.muted, unread: unread ?? titleCount ?? null, status }
+    return { id: item.id, kind: item.kind, number: item.number ?? 1, label: label(item), tone: toneOf(item), muted: !!item.muted, unread: unread ?? titleCount ?? null, status }
   })
   app.setBadgeCount(items.reduce((sum, item) => sum + (item.unread ?? 0), 0))
-  if (sidebarReady) win.webContents.send('state', { items, active: state.active, compact: state.compact })
+  if (sidebarReady) win.webContents.send('state', { items, active: state.active, drawer })
 }
 
 function layout() {
-  const sidebar = sidebarWidth()
   const [width, height] = win.getContentSize()
-  for (const { view } of views.values()) view.setBounds({ x: sidebar, y: 0, width: width - sidebar, height })
+  // 引き出しを開いてもページの幅は変えず、横にずらすだけにする。
+  const x = drawer ? DRAWER : RAIL
+  for (const { view } of views.values()) view.setBounds({ x, y: 0, width: width - RAIL, height })
 }
 
 function showWindow() {
@@ -72,7 +76,8 @@ function select(id) {
   }
   showWindow()
   service.view.webContents.focus()
-  publish()
+  if (drawer) setDrawer(false)
+  else publish()
 }
 
 function step(direction) {
@@ -81,16 +86,14 @@ function step(direction) {
   select(items[(index + direction + items.length) % items.length].id)
 }
 
-function compact(value) {
-  state.compact = value
+function setDrawer(open) {
+  drawer = open
   layout()
-  changed()
   publish()
 }
 
 function search() {
   showWindow()
-  if (state.compact) compact(false)
   win.webContents.focus()
   win.webContents.send('search')
 }
@@ -136,7 +139,6 @@ function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' }, { role: 'editMenu' },
     { label: '表示', submenu: [
-      { label: 'サイドバーの幅を切り替える', accelerator: 'Cmd+Alt+S', click: () => compact(!state.compact) },
       { label: '拡大', accelerator: 'Cmd+=', click: () => zoom(1) },
       { label: '縮小', accelerator: 'Cmd+-', click: () => zoom(-1) },
       { label: '実際のサイズ', accelerator: 'Cmd+0', click: () => zoom(0) },
@@ -149,6 +151,7 @@ function menu() {
         label: label(item), accelerator: index < 9 ? `Cmd+${index + 1}` : undefined, click: () => select(item.id)
       })),
       { type: 'separator' },
+      { label: '選択中のサービスの設定…', click: () => itemMenu(state.active) },
       { label: '前のサービス', accelerator: 'Cmd+Shift+[', click: () => step(-1) },
       { label: '次のサービス', accelerator: 'Cmd+Shift+]', click: () => step(1) },
       { label: '戻る', accelerator: 'Cmd+[', click: () => history().goBack() },
@@ -169,6 +172,49 @@ function menu() {
     ] },
     { role: 'windowMenu' }
   ]))
+}
+
+function reorder(id, to) {
+  if (!move(state, id, to)) return
+  changed()
+  menu()
+  publish()
+}
+
+function itemMenu(id) {
+  const index = state.items.findIndex(item => item.id === id)
+  if (index < 0) return
+  const item = state.items[index]
+  const names = { brand: 'サービスの色', white: '白', black: '黒' }
+  Menu.buildFromTemplate([
+    { label: label(item), enabled: false },
+    { type: 'separator' },
+    { label: 'アイコンの背景', submenu: tones(item.kind).map(tone => ({
+      label: names[tone], type: 'radio', checked: tone === toneOf(item),
+      click: () => {
+        paint(item, tone)
+        persist()
+        publish()
+      }
+    })) },
+    { label: '表示名を変更…', click: () => {
+      showWindow()
+      win.webContents.focus()
+      win.webContents.send('rename', id)
+    } },
+    { label: '通知をミュート', type: 'checkbox', checked: !!item.muted, click: () => {
+      if (item.muted) delete item.muted
+      else item.muted = true
+      syncMute(item)
+      persist()
+      publish()
+    } },
+    { type: 'separator' },
+    { label: '上へ移動', enabled: index > 0, click: () => reorder(id, index - 1) },
+    { label: '下へ移動', enabled: index < state.items.length - 1, click: () => reorder(id, index + 1) },
+    { type: 'separator' },
+    { label: '再読み込み', click: () => reload(views.get(id)) }
+  ]).popup({ window: win })
 }
 
 function wireLinks(service, wc) {
@@ -325,21 +371,16 @@ function action(event, data) {
       sidebarReady = true
       publish()
       break
-    case 'compact':
-      compact(!state.compact)
+    case 'drawer':
+      setDrawer(data.open === true)
       break
-    case 'rename':
-    case 'mute': {
+    case 'menu':
+      itemMenu(data.id)
+      break
+    case 'rename': {
       const item = state.items.find(entry => entry.id === data.id)
-      if (!item) return
-      if (data.type === 'rename') {
-        if (!rename(item, data.name)) return
-        menu()
-      } else {
-        if (item.muted) delete item.muted
-        else item.muted = true
-        syncMute(item)
-      }
+      if (!item || !rename(item, data.name)) return
+      menu()
       persist()
       publish()
       break
@@ -347,14 +388,8 @@ function action(event, data) {
     case 'select':
       select(data.id)
       break
-    case 'reload':
-      if (views.has(data.id)) reload(views.get(data.id))
-      break
     case 'move':
-      if (!move(state, data.id, data.to)) return
-      changed()
-      menu()
-      publish()
+      reorder(data.id, data.to)
       break
     case 'add': {
       const item = add(state, data.kind, data.workspace)
@@ -384,6 +419,8 @@ function start() {
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('render-process-gone', () => {
     sidebarReady = false
+    drawer = false
+    layout()
     if (!quitting) win.webContents.reload()
   })
   win.on('resize', layout)

@@ -1,18 +1,15 @@
 const find = selector => document.querySelector(selector)
 const list = find('ol')
-const edit = find('#edit')
-const reload = find('#reload')
 const dialog = find('#addition')
 const settings = find('#settings')
 const search = find('#search')
-const compact = find('#compact')
 const kind = find('#kind')
 const workspace = find('#workspace')
-const { action, onState, onSearch } = window.sidebar
+const { action, onState, onSearch, onRename } = window.sidebar
 let items = []
 let active
-let editing = false
-let afterExpand
+let drawer = false
+let afterOpen
 let query = ''
 
 const titles = new Map(Array.from(kind.options, option => [option.value, option.text]))
@@ -22,21 +19,24 @@ function setText(element, value) {
   if (element.textContent !== value) element.textContent = value
 }
 
-function expanded(callback) {
-  if (!document.body.classList.contains('compact')) return callback()
-  if (!afterExpand) action({ type: 'compact' })
-  afterExpand = callback
+// 入力欄は幅が要るので、引き出しが開いてから使う。
+function opened(callback) {
+  if (drawer) return callback()
+  if (!afterOpen) action({ type: 'drawer', open: true })
+  afterOpen = callback
+}
+
+function close() {
+  action({ type: 'drawer', open: false })
 }
 
 function configure(id) {
   const item = items.find(item => item.id === id)
-  const number = multiple.has(item.kind) ? item.number : null
-  find('#settings-heading').textContent = titles.get(item.kind) + (number ? ' ' + number : '') + ' の設定'
+  if (!item) return close()
   const name = find('#name')
   name.value = item.label
   name.setCustomValidity('')
   name.oninput = () => name.setCustomValidity('')
-  find('#mute').checked = item.muted
   find('#rename').onsubmit = event => {
     event.preventDefault()
     const label = name.value.trim().normalize()
@@ -46,18 +46,20 @@ function configure(id) {
       return
     }
     if (label !== item.label) action({ type: 'rename', id, name: label })
-    if (find('#mute').checked !== item.muted) action({ type: 'mute', id })
     settings.close()
   }
   settings.showModal()
   name.select()
 }
 find('#dismiss').onclick = () => settings.close()
+settings.onclose = close
+dialog.onclose = close
+onRename(id => opened(() => configure(id)))
 
 function makeRow({ id, kind }) {
   const row = find('#row').content.firstElementChild.cloneNode(true)
   row.dataset.id = id
-  const [select, up, down, more] = row.children
+  const [select] = row.children
   const mark = select.querySelector('.mark')
   mark.dataset.kind = kind
   mark.firstElementChild.setAttribute('href', '#icon-' + kind)
@@ -66,21 +68,9 @@ function makeRow({ id, kind }) {
     select.scrollIntoView({ block: 'nearest' })
     action({ type: 'select', id })
   }
-  more.onclick = () => expanded(() => {
-    const opener = editing ? select : more
-    opener.focus()
-    configure(id)
-  })
   select.oncontextmenu = event => {
     event.preventDefault()
-    more.click()
-  }
-  for (const [button, step] of [[up, -1], [down, 1]]) {
-    button.onclick = () => {
-      button.focus()
-      const to = items.findIndex(item => item.id === id) + step
-      action({ type: 'move', id, to })
-    }
+    action({ type: 'menu', id })
   }
   return row
 }
@@ -90,26 +80,22 @@ function identityOf(item) {
 }
 
 function render() {
-  if (items.length < 2 || query) editing = false
-  edit.hidden = items.length < 2 || Boolean(query)
-  setText(edit, editing ? '完了' : '並べ替え')
-  edit.setAttribute('aria-pressed', String(editing))
-  document.body.classList.toggle('editing', editing)
-  reload.disabled = !items.some(item => item.id === active)
   find('#empty').hidden = items.length !== 0
   const rows = new Map(Array.from(list.children, row => [row.dataset.id, row]))
   const exact = query && items.find(item => identityOf(item).normalize('NFKC').toLowerCase() === query)
+  // 黒が続くまとまりの前後だけ間を空ける。交互に並ぶときは空けない。
+  const dark = index => items[index]?.tone === 'black'
+  const gap = index => index > 0 && dark(index) !== dark(index - 1) && dark(dark(index) ? index + 1 : index - 2)
   items.forEach((item, index) => {
-    const { id, label, kind, status, unread, muted } = item
+    const { id, label, kind, status, unread, muted, tone } = item
     const row = rows.get(id) ?? makeRow(item)
     rows.delete(id)
-    const [select, up, down, more] = row.children
-    const [, name, bell, badge, shortcut, detail, account] = select.children
-    const number = multiple.has(item.kind) ? item.number : null
+    const [select] = row.children
+    const [mark, name, bell, badge, shortcut, detail] = select.children
+    mark.dataset.tone = tone
+    row.classList.toggle('gap', gap(index))
     const identity = identityOf(item)
     const description = identity && identity !== label ? label + '（' + identity + '）' : label
-    account.hidden = !number
-    setText(account, String(number ?? ''))
     row.hidden = exact ? item !== exact : ![label, titles.get(kind), identity].some(text => text.normalize('NFKC').toLowerCase().includes(query))
     select.draggable = items.length > 1 && !query
     const message = status
@@ -120,20 +106,11 @@ function render() {
     select.setAttribute('aria-current', String(id === active))
     setText(name, label)
     bell.toggleAttribute('hidden', !muted)
-    badge.hidden = !unread || editing
+    badge.hidden = !unread
     setText(badge, unread > 999 ? '999+' : String(unread))
-    setText(detail, [message, unread === null && (editing ? '未読数不明' : '未読数を取得できません')].filter(Boolean).join('・'))
+    setText(detail, [message, unread === null && '未読数を取得できません'].filter(Boolean).join('・'))
     detail.hidden = !detail.textContent
-    up.hidden = down.hidden = !editing
-    const focused = document.activeElement
-    up.disabled = index === 0
-    down.disabled = index === items.length - 1
-    if (focused === up && up.disabled) down.focus()
-    if (focused === down && down.disabled) up.focus()
-    up.setAttribute('aria-label', description + 'を上へ移動')
-    down.setAttribute('aria-label', description + 'を下へ移動')
-    more.title = description + 'の設定'
-    more.setAttribute('aria-label', more.title)
+    detail.classList.toggle('quiet', !message || message === '読み込み中')
     const before = list.children[index] ?? null
     if (!row.isConnected) list.insertBefore(row, before)
     else if (row !== before) list.moveBefore(row, before)
@@ -151,13 +128,10 @@ function clearFilter() {
 }
 
 onState(state => {
-  const changed = active !== state.active || Boolean(state.compact) !== document.body.classList.contains('compact')
+  const changed = active !== state.active || drawer !== state.drawer
   if (changed) query = search.value = ''
-  if (state.compact) editing = false
-  document.body.classList.toggle('compact', Boolean(state.compact))
-  compact.title = state.compact ? 'サイドバーを展開' : 'サイドバーを折りたたむ'
-  compact.setAttribute('aria-label', compact.title)
-  const moved = editing && items.some((item, index) => item.id !== state.items[index]?.id)
+  drawer = state.drawer
+  document.body.classList.toggle('rail', !drawer)
   const added = items.length !== state.items.length
   items = state.items
   if (added) {
@@ -166,34 +140,26 @@ onState(state => {
   }
   active = state.active
   render()
-  if (moved) list.querySelector(':focus')?.scrollIntoView({ block: 'nearest' })
   if (changed) find('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
-  if (afterExpand && !state.compact) {
-    const callback = afterExpand
-    afterExpand = null
+  if (afterOpen && drawer) {
+    const callback = afterOpen
+    afterOpen = null
     callback()
   }
 })
 
-compact.onclick = () => action({ type: 'compact' })
-edit.onclick = () => {
-  editing = !editing
-  render()
-  if (editing) find('[aria-current="true"]')?.focus()
-  else edit.focus()
-}
-reload.onclick = () => action({ type: 'reload', id: active })
-
 function focusSearch() {
   if (find('dialog[open]')) return
-  expanded(() => {
-    if (editing) edit.click()
+  opened(() => {
     search.focus()
     search.select()
   })
 }
 onSearch(focusSearch)
-find('#open-search').onclick = focusSearch
+// 検索のまま別の場所へ移ったら引き出しを閉じる。入力中の画面は残す。
+window.onblur = () => {
+  if (drawer && !find('dialog[open]')) close()
+}
 function filter(event) {
   if (event.isComposing) return
   query = search.value.trim().normalize('NFKC').toLowerCase()
@@ -205,8 +171,8 @@ document.onkeydown = event => {
   if (event.isComposing || event.keyCode === 229 || find('dialog[open]') || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
-    if (editing) edit.click()
     clearFilter()
+    if (drawer) close()
     find('[aria-current="true"]')?.focus()
     return
   }
@@ -228,7 +194,7 @@ document.onkeydown = event => {
   else if (target !== search && event.key === 'End') next = buttons.length - 1
   else return
   event.preventDefault()
-  if (next < 0 && !document.body.classList.contains('compact')) search.focus()
+  if (next < 0 && drawer) search.focus()
   else buttons[next]?.focus()
 }
 
@@ -283,7 +249,7 @@ function updateWorkspace() {
   workspace.setCustomValidity('')
 }
 
-find('#add').onclick = () => expanded(() => {
+find('#add').onclick = () => opened(() => {
   dialog.querySelector('form').reset()
   updateWorkspace()
   dialog.showModal()

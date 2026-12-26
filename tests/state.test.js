@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { load, save, add, move, label } = require('../app/state')
+const { load, save, add, move, label, paint, toneOf } = require('../app/state')
 const { startURL, navigation, allowed } = require('../app/services')
 
 function profile(t) {
@@ -86,7 +86,7 @@ test('通知と通話は本体の origin に限る', () => {
   assert.equal(allowed(origin, 'openExternal', origin), false)
 })
 
-test('7件の名前とミュート、幅を破損後も復元し、別アカウントに適用しない', t => {
+test('7件の名前とミュート、背景色を破損後も復元し、別アカウントに適用しない', t => {
   const { rename } = require('../app/state')
   const dir = profile(t)
   const state = load(dir)
@@ -97,7 +97,8 @@ test('7件の名前とミュート、幅を破損後も復元し、別アカウ�
   assert.equal(rename(mail, 'x'.repeat(41)), false)
   mail.muted = true
   state.active = mail.id
-  state.compact = true
+  paint(mail, 'white')
+  paint(state.items[2], 'black')
   save(dir, state)
   for (const bad of ['', 'null', '{', '{"items":[]}', '{"items":[null]}']) {
     fs.writeFileSync(path.join(dir, 'state.json'), bad)
@@ -108,6 +109,22 @@ test('7件の名前とミュート、幅を破損後も復元し、別アカウ�
     rename(restored.items[6], '')
     assert.equal(label(restored.items[6]), 'Gmail 2')
   }
+})
+
+test('背景は2つ目のアカウントを黒にし、選んだ色だけを個別に残す', t => {
+  const dir = profile(t)
+  const state = load(dir)
+  add(state, 'gmail')
+  add(state, 'gmail')
+  assert.deepEqual(state.items.map(toneOf), ['white', 'white', 'brand', 'brand', 'white', 'black', 'white'])
+  paint(state.items[1], 'black')
+  paint(state.items[2], 'white')
+  paint(state.items[4], 'brand')
+  paint(state.items[5], 'url(x)')
+  save(dir, { ...state, items: state.items.map((item, i) => i === 6 ? { ...item, tone: 'pink' } : item) })
+  const restored = load(dir)
+  assert.deepEqual(restored, state)
+  assert.deepEqual(restored.items.map(toneOf), ['white', 'black', 'white', 'brand', 'white', 'black', 'white'])
 })
 
 test('Slack の補助表示は本体の新着件数だけを受け付ける', () => {
