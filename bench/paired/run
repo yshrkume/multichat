@@ -35,4 +35,5 @@ done
 for name in ferdium multichat; do
   measure "$name" "$out" 100 60
 done
+python3 bench/paired/validate.py "$out"
 "$tmp/bench/bench" report "$out" --against ferdium-7.2.3
