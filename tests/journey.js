@@ -40,10 +40,13 @@ setTimeout(() => { console.error('Journey timed out'); app.exit(1) }, 150000)
 let popup
 Menu.prototype.popup = function () { popup = this }
 // 実際の Slack では Service Worker のプロセスが先に動き、画面がそこへ載る。同じ順序を作る。
+let workers
 if (pass === 'restore') {
   const slack = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json'))).at(-1)
-  const ready = app.whenReady().then(() =>
-    session.fromPartition('persist:' + slack).serviceWorkers.startWorkerForScope('https://app.slack.com/'))
+  const ready = app.whenReady().then(async () => {
+    await session.fromPartition('persist:' + slack).serviceWorkers.startWorkerForScope('https://app.slack.com/')
+    workers = app.getAppMetrics().filter(({ type }) => type === 'Tab').map(({ pid }) => pid)
+  })
   app.whenReady = () => ready
 }
 require('./main')
@@ -94,8 +97,12 @@ async function run() {
     const order = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))
     assert.deepEqual(await ids(), order)
     assert.equal(await selected(), order[4])
+    const client = () => services().find(w => w.getURL().endsWith('/client/T2'))
+    await until('Slack client', client)
+    const slack = client()
+    assert.ok(workers.includes(slack.getOSProcessId()), 'Slack did not open in the process its worker started')
     await until('Slack count in a worker process', () => js('document.querySelector("li:last-child .service").title.endsWith("未読0件")'))
-    await services().find(w => w.getURL().endsWith('/client/T2')).executeJavaScript('navigator.setAppBadge(5)')
+    await slack.executeJavaScript('navigator.setAppBadge(5)')
     await until('Slack page hooks', () => js('document.querySelector("li:last-child .badge").innerText === "5"'))
     console.log('PASS Slack reports through a renderer its worker started')
     console.log('PASS restored order, selection and isolated accounts')
