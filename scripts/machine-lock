@@ -11,7 +11,7 @@ measure  exclusive: waits for running builds to finish, and new builds wait for 
          keyboard or mouse for --idle seconds (default 120), because measurements
          drive windows on the screen. Builds keep running while someone uses the Mac.
 
-The locks are flock(2) on files both the owner and CI's _ghrunner can open. The kernel
+The locks are flock(2) on files that every user of this Mac can open. The kernel
 drops them when this process exits, so a crash never leaves a stale lock. A command
 run under a lock may call this script again for the same mode; it does not lock twice.
 """
