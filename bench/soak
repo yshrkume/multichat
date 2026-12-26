@@ -40,7 +40,8 @@ def watch():
         first = None
         values = []
         while True:
-            result = subprocess.check_output([LOCK, "measure", "--", sys.executable, __file__, "sample"])
+            # Reading footprints drives no window, so waiting for idle input would only open gaps.
+            result = subprocess.check_output([LOCK, "measure", "--idle", "0", "--", sys.executable, __file__, "sample"])
             row = json.loads(result)
             print(json.dumps(row), file=log, flush=True)
             if first is None:
