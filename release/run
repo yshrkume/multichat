@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apple Silicon 版をビルドし、公証済みのアプリを入れ替える。"""
+"""Apple Silicon 版をビルドし、公証済みのアプリを公開、入れ替える。"""
 import argparse
 import ctypes
 import fcntl
@@ -10,6 +10,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,8 @@ DIST = HERE / "dist"
 PIN = HERE / "electron.json"
 APP = DIST / "Multichat.app"
 ID = "com.yshrkume.multichat"
+REPO = "yshrkume/multichat"
+CASK = HERE.parent / "Casks/multichat.rb"
 INSTALLED = Path("/Applications") / APP.name
 BACKUP = INSTALLED.parent / ".Multichat-rollback" / APP.name
 
@@ -157,10 +160,94 @@ def notarize(dry):
             sys.exit("公証されませんでした")
         command("xcrun", "stapler", "staple", APP)
         check(APP, notarized=True)
-        # 提出用の zip にはチケットが入っていないので、配布用に作り直す。
-        output = DIST / f"Multichat-{result['id']}.zip"
-        command("ditto", "-c", "-k", "--keepParent", APP, output)
-        print(output, hashlib.sha256(output.read_bytes()).hexdigest())
+
+
+def package(version):
+    """公証済みのアプリを圧縮し、展開しても署名と公証が有効なことを確かめる。"""
+    output = DIST / f"Multichat-{version}-arm64.zip"
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        archive = Path(tmp) / output.name
+        # --norsrc がないと、unzip で展開したアプリに ._ ファイルが混ざり署名が壊れる。
+        command("ditto", "-c", "-k", "--norsrc", "--keepParent", APP, archive)
+        command("unzip", "-q", archive, "-d", tmp)
+        check(Path(tmp) / APP.name, notarized=True)
+        archive.replace(output)
+    return output
+
+
+def packed(app):
+    """app.asar の中身を {相対パス: バイト列} で返す。"""
+    data = (app / "Contents/Resources/app.asar").read_bytes()
+    size, length = struct.unpack_from("<I", data, 4)[0], struct.unpack_from("<I", data, 12)[0]
+    files = {}
+
+    def walk(node, path):
+        for name, item in node["files"].items():
+            if "files" in item:
+                walk(item, path + name + "/")
+            else:
+                start = 8 + size + int(item["offset"])
+                files[path + name] = data[start:start + item["size"]]
+
+    walk(json.loads(data[16:16 + length]), "")
+    return files
+
+
+def check_source(app, source):
+    built = packed(app)
+    current = {str(file.relative_to(source)): file.read_bytes() for file in source.rglob("*")
+               if file.is_file() and file.name != ".DS_Store"}
+    # package.json は packager が書き直すので、動作に関わる項目だけを比べる。
+    for files in (built, current):
+        package = json.loads(files["package.json"])
+        files["package.json"] = [package[key] for key in ("name", "version", "main")]
+    if built != current:
+        sys.exit("ビルドしたアプリの中身が app/ と違います。作り直してください")
+
+
+def point_cask(cask, version, sha256):
+    text = cask.read_text()
+    for key, value in (("version", version), ("sha256", sha256)):
+        text, count = re.subn(rf'^  {key} "[^"]*"$', f'  {key} "{value}"', text, flags=re.M)
+        if count != 1:
+            sys.exit(f"{cask} の {key} を更新できません")
+    cask.write_text(text)
+
+
+def publish(dry):
+    """main のコードで作った公証済みの版を GitHub Releases に出し、cask を向ける。"""
+    if check(APP, notarized=True) != latest():
+        sys.exit("最新の安定版で作り直してください")
+    root = HERE.parent
+    check_source(APP, root / "app")
+    version = json.loads((root / "app/package.json").read_text())["version"]
+    command("git", "-C", root, "fetch", "--quiet", "origin", "main")
+    if command("git", "-C", root, "diff", "--name-only", "origin/main", "--",
+               "app", "release/build.mjs", "release/electron.json", "release/entitlements.plist"):
+        sys.exit("アプリのコードが origin/main と違います。マージしてから公開してください")
+    commit = command("git", "-C", root, "rev-parse", "origin/main").decode().strip()
+    archive = package(version)
+    sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+    print(f"v{version}  {commit[:7]}  {archive}  {sha256}", flush=True)
+    if dry:
+        return
+    tag = f"v{version}"
+    if tag in [item["tagName"] for item in json.loads(command("gh", "release", "list", "--repo", REPO,
+                                                              "--limit", "1000", "--json", "tagName"))]:
+        # 公開の直後に中断しても、同じ ZIP なら cask の更新から再開する。
+        assets = json.loads(command("gh", "release", "view", tag, "--repo", REPO, "--json", "assets"))["assets"]
+        if {item["name"]: item["digest"] for item in assets}.get(archive.name) != f"sha256:{sha256}":
+            sys.exit(f"{tag} は別の ZIP で公開済みです。版を上げてください")
+    else:
+        tagged = command("git", "-C", root, "ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
+        if tagged and tagged.decode().split("\n")[-2].split()[0] != commit:
+            sys.exit(f"{tag} のタグが別のコミットを指しています")
+        checksum = Path(f"{archive}.sha256")
+        checksum.write_text(f"{sha256}  {archive.name}\n")
+        print(command("gh", "release", "create", tag, archive, checksum, "--repo", REPO, "--target", commit,
+                      "--title", f"Multichat {version}", "--generate-notes").decode().strip())
+    point_cask(CASK, version, sha256)
+    print(f"{CASK} を更新しました。PR で main に入れてください")
 
 
 def signature(app):
@@ -264,7 +351,7 @@ def replace_app(rollback, dry):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check-update", "update", "build", "notarize", "assess", "install", "rollback"])
+    parser.add_argument("action", choices=["check-update", "update", "build", "notarize", "assess", "publish", "install", "rollback"])
     parser.add_argument("--verify", action="store_true", help="検証版をビルド")
     parser.add_argument("--dry-run", action="store_true", help="変更や送信をせず事前確認だけ行う")
     args = parser.parse_args()
@@ -278,6 +365,8 @@ def main():
         notarize(args.dry_run)
     elif args.action == "assess":
         check(APP, notarized=True)
+    elif args.action == "publish":
+        publish(args.dry_run)
     else:
         install(args.action == "rollback", args.dry_run)
 

@@ -41,7 +41,20 @@ release/run notarize
 release/run assess
 ```
 
-公証の前に `xcrun notarytool store-credentials` で登録したプロファイル名を環境変数 `NOTARY_PROFILE` に指定しておく。秘密はコマンドやリポジトリに書かない。`notarize` は同梱した Electron が最新安定版であることを確認し、Apple に製品版を送信する。Accepted のときだけチケットを添付し、`stapler validate`、署名、`spctl --assess --type execute` を確認する。配布用に添付後のアプリを圧縮し、`release/dist/Multichat-<提出ID>.zip` のパスと SHA-256 を表示する。`assess` は送信せず手元の製品版を再検査する。
+公証の前に `xcrun notarytool store-credentials` で登録したプロファイル名を環境変数 `NOTARY_PROFILE` に指定しておく。秘密はコマンドやリポジトリに書かない。`notarize` は同梱した Electron が最新安定版であることを確認し、Apple に製品版を送信する。Accepted のときだけチケットを添付し、`stapler validate`、署名、`spctl --assess --type execute` を確認する。`assess` は送信せず手元の製品版を再検査する。
+
+## 公開する
+
+`app/package.json` の版を上げる変更を main に入れ、上の手順で公証してから行う。`gh` にログインしておく。
+
+```sh
+release/run publish --dry-run
+release/run publish
+```
+
+`publish` は、ビルドしたアプリの中身とアプリのコードが origin/main と同じことを確かめる。公証済みのアプリを ZIP にし、`unzip` で展開したものの署名と公証を検査する。続けて origin/main に `v<版>` のタグを付けて GitHub Releases に出し、[cask](../Casks/multichat.rb) の版と SHA-256 を書き換える。途中で止まったら、もう一度実行すると続きから進む。`--dry-run` は ZIP の検査までで止まる。
+
+最後に cask の変更を PR で main に入れる。cask が変わる PR では、CI が macOS 27 の新しい環境で `scripts/check-cask` を動かし、Homebrew でのインストール、起動、入れ直し、削除を試す。リリースの説明は GitHub で直す。
 
 ## インストールと復旧
 

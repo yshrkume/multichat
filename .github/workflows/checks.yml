@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       macos: ${{ steps.plan.outputs.macos }}
+      cask: ${{ steps.plan.outputs.cask }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -31,11 +32,13 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           macos=true
+          cask=true
           if [ -n "$BASE" ]; then
             scripts/commit-subjects "$BASE..$HEAD"
             if git diff --quiet "$BASE...$HEAD" -- release scripts .github/workflows/checks.yml; then macos=false; fi
+            if git diff --quiet "$BASE...$HEAD" -- Casks scripts/check-cask .github/workflows/checks.yml; then cask=false; fi
           fi
-          echo "macos=$macos" | tee -a "$GITHUB_OUTPUT"
+          printf 'macos=%s\ncask=%s\n' "$macos" "$cask" | tee -a "$GITHUB_OUTPUT"
       - name: Install actionlint
         run: |
           curl -fsSL -o /tmp/actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
@@ -54,9 +57,28 @@ jobs:
           persist-credentials: false
       - run: scripts/check release
 
+  # The app needs macOS 27, which macos-latest is not yet.
+  cask:
+    needs: linux
+    if: needs.linux.outputs.cask == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [audit, install]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check-cask ${{ matrix.check }}
+        env:
+          # Hosted runners share an address, so anonymous API calls often hit the limit. This token only reads.
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+
   # The one check branch protection requires, so renaming a job never breaks protection.
   ci:
-    needs: [linux, macos]
+    needs: [linux, macos, cask]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2
