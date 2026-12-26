@@ -22,6 +22,8 @@ const [dir] = await packager({
   }],
   extendInfo: {
     LSMinimumSystemVersion: '27.0',
+    // Electron は保存したファイルに検疫印を付けない。印がないと、開くときに Gatekeeper が確認しない。
+    LSFileQuarantineEnabled: true,
     NSMicrophoneUsageDescription: '音声通話でマイクを使います。',
     NSCameraUsageDescription: 'ビデオ通話でカメラを使います。'
   }
