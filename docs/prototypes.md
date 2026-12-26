@@ -29,8 +29,8 @@ Ferdium、Chrome、試作 A〜D を同じ条件で比べるための取り決め
 
 ```json
 {
-  "dataDir": "/Users/yshrkume/multichat-lab/a/data",
-  "log": "/Users/yshrkume/multichat-lab/a/events.jsonl",
+  "dataDir": "/Users/you/multichat-lab/a/data",
+  "log": "/Users/you/multichat-lab/a/events.jsonl",
   "policy": "active",
   "services": [{ "id": "s1", "name": "S1", "url": "http://s1.localhost:47100/" }]
 }

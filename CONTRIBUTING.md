@@ -1,0 +1,36 @@
+# Contributing to Multichat
+
+Issues and pull requests are welcome in English or Japanese.
+
+## Check a change
+
+You need an Apple silicon Mac, Node.js 26, Python 3, Xcode Command Line Tools, `shellcheck` and `actionlint`.
+
+```sh
+brew install shellcheck actionlint
+scripts/check
+```
+
+To run part of it, name the checks. `scripts/check static app` also works on Linux.
+
+CI runs the same script. It adds the macOS checks when you change `bench`, `release` or `scripts`. CI never opens the app, so say in the pull request how you tested anything that people can see.
+
+## Test in the app
+
+Run the app [from source](README.md#run-from-source) with its own data folder. Never test with the profile of an installed Multichat.
+
+`scripts/verify-app` drives a signed build against simulated services. It needs a Developer ID Application certificate, and it waits until nobody has used the Mac for two minutes.
+
+## Fix an unread count
+
+Sites change their titles and markup. The code that reads counts is in [app/service-preload.js](app/service-preload.js), and [tests/unread.test.js](tests/unread.test.js) lists the titles it accepts.
+
+1. Add the new title to the test. Replace names and message text with placeholders.
+2. Run `node --test tests/unread.test.js` and see it fail.
+3. Change the reader. Return `null` when a count is unclear, never a guess.
+
+## Send a pull request
+
+Start commit subjects with a [Conventional Commits](https://www.conventionalcommits.org/) type, such as `fix(unread): ...`. CI checks this.
+
+Never include a screenshot, log or title that shows a real message, name or account.
