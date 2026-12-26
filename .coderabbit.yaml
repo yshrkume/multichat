@@ -4,8 +4,6 @@ language: ja-JP
 reviews:
   profile: chill
   poem: false
-  path_filters:
-    - "!release/package-lock.json"
   path_instructions:
     - path: "**"
       instructions: >-
@@ -23,12 +21,6 @@ reviews:
       instructions: >-
         ビルド、署名、公証、入れ替えが途中で失敗したときに、壊れたアプリや古いエンジンを
         黙って残さないこと。照合していないファイルを実行しないこと。
-    - path: "bench/**"
-      instructions: >-
-        合計メモリに RSS を使わず、対象のプロセスを数え漏らさないこと。何も測らずに合格したり、
-        docs/brief.md の合格基準を緩めたりする変更を指摘する。
-    - path: "experiments/**"
-      instructions: 使い終わった試作。計測の正しさと安全に関わる点だけを指摘する。
     - path: ".github/workflows/**"
       instructions: >-
         self-hosted runner を使わないこと。フォークの PR から秘密情報や書き込み権限に届かないこと。
@@ -36,5 +28,9 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+# Anyone can comment on a public pull request, so answer only when mentioned and hold what it learns.
 chat:
-  auto_reply: true
+  auto_reply: false
+knowledge_base:
+  learnings:
+    approval_delay: 30
