@@ -6,14 +6,17 @@ const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const vm = require('node:vm')
 
-function page(kind, url, title, { worker = false, frame = false, id = 'one' } = {}) {
+function page(kind, url, title, { worker = false, frame = false, id = 'one', muted = false } = {}) {
   const events = {}
   const sent = []
   const layout = []
   const location = new URL(url)
   const on = (name, fn) => { events[name] = fn }
   class Notification {
+    static permission = 'granted'
+    static created = 0
     constructor(title, options) {
+      Notification.created++
       this.nativeTag = this.tag = options?.tag
       this.body = options?.body
     }
@@ -29,7 +32,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one' } = 
   class WebSocket {
     addEventListener(name, fn) { this[name] = fn }
   }
-  const world = { WebSocket, Notification, ServiceWorkerRegistration, Navigator, location, origin: location.origin }
+  const world = { WebSocket, Notification, ServiceWorkerRegistration, Navigator, EventTarget, location, origin: location.origin }
   world.self = world.window = world
   world.top = frame ? { location } : world
   const electron = {
@@ -45,7 +48,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one' } = 
   }
   const file = worker ? 'sw-preload.js' : 'service-preload.js'
   vm.runInNewContext(readFileSync(join(__dirname, '..', 'app', file), 'utf8'), {
-    require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id] },
+    require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id, '--muted=' + Number(muted)] },
     navigator: { onLine: true },
     setTimeout(fn) { events.timeout = fn; return fn },
     clearTimeout(fn) { if (events.timeout === fn) delete events.timeout },
@@ -53,8 +56,8 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one' } = 
     navigation: { addEventListener: on },
     MutationObserver: class {
       constructor(fn) { this.fn = fn }
-      observe(target) { on(target === document.head ? 'mutation' : 'inbox', this.fn) }
-      disconnect() {}
+      observe(target) { on(target === document.head ? 'mutation' : 'navigation', this.fn) }
+      disconnect() { delete events.navigation }
     }
   })
   events.DOMContentLoaded?.()
@@ -69,7 +72,10 @@ const discord = 'https://discord.com/channels/@me'
 for (const [kind, url, cases] of [
   ['slack', 'https://app.slack.com/client/T1', [
     ['2026-goals - Team - Slack', 0], ['general (Channel) - Team 24 - Slack', 0], ['general - Team 24 - 2 new items - Slack', 2],
-    ['* general - Team - Slack', null], ['(1) general - Team - Slack', 1], ['general - 23 件 - Slack', 23]
+    ['* general - Team - Slack', null], ['(1) general - Team - Slack', 1], ['general - 23 件 - Slack', 23],
+    ['2026 - Team - Slack', 0], ['2026 (Channel) - Team - Slack', 0],
+    ['general - Team - 2 件の新着アイテム - Slack', 2], ['general - Team - 99+ 件の新着アイテム - Slack', null],
+    ['general - Team - 8 件の新しいアイテム - Slack', 8], ['general - Team - 1,500 unread messages - Slack', 1500]
   ]],
   ['gmail', 'https://mail.google.com/mail/u/0/', [
     ['Inbox (1,234) - a@example.com - Gmail', 1234], ['(9) 件名 - a@example.com - Gmail', null],
@@ -101,12 +107,49 @@ for (const [kind, url, cases] of [
 test('Gmail のメールを開いている間は件名の数字を無視し、受信トレイの表示に追従する', () => {
   const p = page('gmail', 'https://mail.google.com/', 'Inbox (13) - Gmail')
   let label = 'Inbox 12 unread'
-  p.document.querySelector = () => ({ getAttribute: () => label })
+  p.document.querySelector = () => ({ getAttribute: () => label, closest: () => null })
   p.world.location.hash = '#inbox/message'
   p.title('Inbox (99) - subject - Gmail')
   label = '受信トレイ 未読 11 件'
-  p.events.inbox()
-  assert.deepEqual(p.sent, [['unread', 13], ['unread', 12], ['unread', 11]])
+  p.events.navigation()
+  label = '受信トレイ、10 件の未読メッセージ'
+  p.events.navigation()
+  assert.deepEqual(p.sent, [13, 12, 11, 10].map(n => ['unread', n]))
+})
+
+test('受信トレイの遅延表示、件数の更新、行の差し替え、消失に追従する', () => {
+  const p = page('gmail', 'https://mail.google.com/mail/u/1/#sent', 'Sent (7) - Gmail')
+  let badge = { textContent: '1,234' }
+  let link = { getAttribute: () => null, textContent: 'Inbox', closest: () => ({ querySelector: () => badge }) }
+  p.document.querySelector = () => link
+  p.events.navigation()
+  badge.textContent = '3'
+  p.events.navigation()
+  badge = null
+  p.events.navigation()
+  link = { getAttribute: () => '受信トレイ 未読5件', closest: () => null }
+  p.events.navigation()
+  link = null
+  p.events.navigation()
+  link = { getAttribute: () => 'Inbox 99+ unread', closest: () => null, querySelector: () => null }
+  p.events.navigation()
+  assert.deepEqual(p.sent, [null, 1234, 3, 0, 5, null].map(n => ['unread', n]))
+  p.go('/logout')
+  assert.equal(p.events.navigation, undefined)
+})
+
+test('Slack で印しかないときは未読一覧の明示された総数だけを使う', () => {
+  const p = page('slack', 'https://app.slack.com/client/T1', '* general - Team - Slack')
+  let label = '3 unread messages'
+  p.document.querySelector = () => ({ getAttribute: () => label })
+  p.events.navigation()
+  label = '未読メッセージ 2 件'
+  p.events.navigation()
+  label = '99+ unread messages'
+  p.events.navigation()
+  p.title('general - Team - Slack')
+  assert.equal(p.events.navigation, undefined)
+  assert.deepEqual(p.sent, [null, 3, 2, null, 0].map(n => ['unread', n]))
 })
 
 test('ログイン画面では通知を変更しない。ページ内の移動で付け外しする', async () => {
@@ -148,10 +191,34 @@ test('ページと Worker からの永続通知を一度ずつ渡し、別サイ
     assert.deepEqual(p.sent.filter(([name]) => name === 'notification'), [
       ['notification', { title: 'title', body: 'b', tag: 'tag', silent: true }]
     ])
+    p.Notification.permission = 'denied'
+    await new p.world.ServiceWorkerRegistration().showNotification('denied', options)
+    assert.equal(p.sent.filter(([name]) => name === 'notification').length, 1)
     const other = page('discord', 'https://discord.com.example.org/channels/@me', 'Discord', { worker })
     await new other.world.ServiceWorkerRegistration().showNotification('title', options)
     assert.deepEqual(other.sent, [])
   }
+})
+
+test('ミュート中は通常通知と永続通知を止め、解除後は未読数を保ったまま再開する', async () => {
+  const p = page('discord', discord, '(3) Discord', { muted: true })
+  const registration = new p.world.ServiceWorkerRegistration()
+  const send = async () => {
+    const n = new p.world.Notification('hello', { tag: 'tag' })
+    n.addEventListener('click', () => {})
+    assert.equal(n.tag, 'tag')
+    if (!(n instanceof p.Notification)) n.close()
+    await registration.showNotification('hello')
+  }
+  await send()
+  assert.deepEqual(p.sent, [['unread', 3]])
+  assert.equal(p.Notification.created, 0)
+  p.events.mute({}, false)
+  await send()
+  p.events.mute({}, true)
+  await send()
+  assert.equal(p.Notification.created, 1)
+  assert.deepEqual(p.sent.map(([name]) => name), ['unread', 'notification'])
 })
 
 test('オンライン復帰を報告し、隠れているサービス本体だけでメモリを解放する', () => {

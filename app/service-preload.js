@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron')
 const argument = name => process.argv.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
 const kind = argument('--service-kind')
 const id = argument('--service-id')
+let muted = argument('--muted') === '1'
+ipcRenderer.on('mute', (_event, value) => { muted = value === true })
 
 // 数のない印や「99+」を件数に置き換えない。読めないときは画面にその旨を出す。
 function count(text) {
@@ -20,25 +22,54 @@ function chat(title, plain) {
   return plain.test(title) ? 0 : null
 }
 
-function slack(title) {
-  const suffix = /(?:^| - )([\d,]+)\s*(?:new items?|件)(?: - Slack)?$/i.exec(title)
-  if (suffix) return count(suffix[1])
-  if (/^\d+[-_a-z].* - Slack$/i.test(title)) return 0
-  return chat(title, /(?:^| - )Slack$/)
+// ナビゲーションは題名より遅れて現れ、SPA 内の移動で差し替わる。
+// 見つかったらその行と祖先の直下だけを監視し、本文の更新は追わない。
+let navigationObserver
+function watchRow(row, attributes) {
+  if (!document.body) return
+  navigationObserver ??= new MutationObserver(update)
+  navigationObserver.observe(row ?? document.body, {
+    childList: true, subtree: true, characterData: !!row, attributeFilter: attributes
+  })
+  for (let node = row?.parentElement; node; node = node.parentElement) {
+    navigationObserver.observe(node, { childList: true })
+  }
 }
 
-let inboxObserver
+function slack(title) {
+  navigationObserver?.disconnect()
+  const tail = title.replace(/ - Slack$/, '').split(' - ').at(-1)
+  const suffix = /^([\d,]+)\s*(?:new items?|(?:new|unread) messages?)$/i.exec(tail) ??
+    /^([\d,]+)\s*件(?:の(?:新着|新しい|未読)(?:アイテム|メッセージ))?$/.exec(tail)
+  if (suffix) return count(suffix[1])
+  const n = chat(title, /(?:^| - )Slack$/)
+  if (n !== null || !title.endsWith(' - Slack')) return n
+  // チャンネル名が数字だけでも未読件数ではない。
+  if (/^\d+(?:\s*[(（](?:Channel|チャンネル)[)）])? - .+ - Slack$/i.test(title)) return 0
+  const row = document.querySelector('[data-sidebar-link-id="Punreads"]')
+  watchRow(row, ['data-sidebar-link-id', 'aria-label'])
+  const label = row?.getAttribute('aria-label')?.trim() ?? ''
+  const total = /^(?:([\d,]+) unread messages?|未読(?:メッセージ)?\s*([\d,]+)\s*件)$/i.exec(label)
+  return total ? count(total[1] ?? total[2]) : null
+}
+
 function gmail(title) {
-  inboxObserver?.disconnect()
+  navigationObserver?.disconnect()
   const inbox = /^(?:Inbox|受信トレイ)(?: \(([^)]+)\))? - /.exec(title)
   if (inbox && (!location.hash || location.hash === '#inbox')) return count(inbox[1] ?? '0')
   // メールを開くと題名が件名になる。左の受信トレイの未読表示だけを見る。
-  const link = document.querySelector('[role="navigation"] a[href$="#inbox"]')
+  const link = document.querySelector(':is(nav,[role="navigation"]) a[href$="#inbox"]')
+  const row = link?.closest('.TN, .aio') ?? link
+  watchRow(row, ['aria-label', 'href', 'role'])
   if (!link) return null
-  inboxObserver ??= new MutationObserver(update)
-  inboxObserver.observe(link, { attributeFilter: ['aria-label'] })
-  const match = /^(?:Inbox ([\d,]+) unread|受信トレイ 未読 ([\d,]+) 件)$/i.exec(link.getAttribute('aria-label'))
-  return match ? count(match[1] ?? match[2]) : null
+  const label = (link.getAttribute('aria-label') || link.textContent).trim()
+  const match = /^Inbox[ ,]+([\d,]+)\s+unread(?: messages?)?$/i.exec(label) ??
+    /^受信トレイ[ 、,]*未読\s*([\d,]+)\s*件$/.exec(label) ??
+    /^受信トレイ[ 、,]*([\d,]+)\s*件の未読メッセージ$/.exec(label)
+  if (match) return count(match[1])
+  const badge = row.querySelector('.bsU')
+  if (badge) return count(badge.textContent.trim())
+  return /^(?:Inbox|受信トレイ)$/i.test(label) ? 0 : null
 }
 
 const services = {
@@ -59,7 +90,7 @@ function atHome() {
 }
 
 // この関数はページ側で実行される。IPC 自体や送信先を選べる関数は渡さない。
-function install(id, notify, clicked, badge, connection) {
+function install(id, isMuted, notify, clicked, badge, connection) {
   const undo = []
   function replace(object, key, make) {
     const original = object && Object.getOwnPropertyDescriptor(object, key)
@@ -93,6 +124,13 @@ function install(id, notify, clicked, badge, connection) {
   replace(window, 'Notification', Original => new Proxy(Original, {
     construct(target, args, newTarget) {
       const options = args[1]
+      if (isMuted()) {
+        // ネイティブ通知は生成時点で配信される。サイトの close / イベント登録は残す。
+        return Object.assign(new EventTarget(), {
+          title: String(args[0]), body: options?.body ?? '', tag: options?.tag ?? '',
+          data: options?.data, close() {}
+        })
+      }
       const tag = options?.tag
       if (id && tag) args[1] = Object.create(options, { tag: { value: id + ':' + tag } })
       const notice = Reflect.construct(target, args, newTarget)
@@ -103,6 +141,7 @@ function install(id, notify, clicked, badge, connection) {
   }))
   // registration.showNotification は Electron が macOS に渡さない。
   replace(window.ServiceWorkerRegistration?.prototype, 'showNotification', () => async function (title, options) {
+    if (isMuted() || Notification.permission !== 'granted') return
     notify({ title: String(title), body: String(options?.body ?? ''), tag: String(options?.tag ?? ''), silent: !!options?.silent })
   })
   // 各ページに Dock の合計を上書きさせない。
@@ -146,7 +185,7 @@ function check() {
       clearTimeout(checkConnection)
       disconnected = false
       undo()
-      inboxObserver?.disconnect()
+      navigationObserver?.disconnect()
       undo = undefined
       fromTitle = undefined
       report(null)
@@ -157,6 +196,7 @@ function check() {
     func: install,
     args: [
       id,
+      () => muted,
       data => { if (atHome()) ipcRenderer.send('notification', data) },
       () => { if (atHome()) ipcRenderer.send('notification-click') },
       n => {
