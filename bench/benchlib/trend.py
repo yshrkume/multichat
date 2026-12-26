@@ -2,6 +2,9 @@
 from statistics import median
 
 
+MAX_GAP_SECONDS = 3 * 300  # Missing more than two consecutive five-minute observations.
+
+
 def summarize(rows):
     if len(rows) < 2:
         raise ValueError("at least two samples required")
@@ -29,5 +32,5 @@ def summarize(rows):
     if len(points) >= 2:
         slopes = [(y2 - y1) / (x2 - x1) for x1, y1 in points for x2, y2 in points if x2 > x1]
         print(f"Median slope of six-hour medians: {median(slopes):+.2f} MiB/h")
-    if hours < 72 or len(points) != complete:
+    if hours < 72 or len(points) != complete or max(gaps) > MAX_GAP_SECONDS:
         raise ValueError("incomplete coverage")
