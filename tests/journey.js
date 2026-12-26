@@ -97,6 +97,9 @@ async function run() {
     const order = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))
     assert.deepEqual(await ids(), order)
     assert.equal(await selected(), order[4])
+    const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))
+    assert.equal(await discord.executeJavaScript('localStorage.saved'), 'yes')
+    console.log('PASS page saved its state while quitting')
     const client = () => services().find(w => w.getURL().endsWith('/client/T2'))
     await until('Slack client', client)
     const slack = client()
@@ -298,6 +301,8 @@ async function run() {
   assert.equal(await second.executeJavaScript('Notification.permission'), 'denied')
   command('1時間すべての通知を停止')
   console.log('PASS temporary pause, resume and individual mute')
+  // Discord は閉じる直前にログインを保存領域へ書き戻す。届かないと次の起動でログアウトしている。
+  await discord.executeJavaScript('addEventListener("beforeunload", event => { if (event.isTrusted) localStorage.saved = "yes" })')
   fs.writeFileSync(path.join(evidence, 'order.json'), JSON.stringify(await ids()))
   console.log('PASS switching, badge, external handoff, add and reorder')
 }
