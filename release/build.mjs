@@ -1,5 +1,5 @@
 // release/run が照合した Electron と、依存のない app/ だけを配布する。
-import { existsSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 import path from 'node:path'
 import { flipFuses, getCurrentFuseWire, FuseState, FuseV1Options as F, FuseVersion } from '@electron/fuses'
 import { sign } from '@electron/osx-sign'
@@ -7,11 +7,10 @@ import { packager } from '@electron/packager'
 
 const [out, electronVersion, name, appBundleId] = process.argv.slice(2)
 const here = import.meta.dirname
-const icon = path.join(here, 'icon.icns')
 const [dir] = await packager({
   dir: path.resolve(here, '../app'), out, name, appBundleId,
   platform: 'darwin', arch: 'arm64', electronVersion, electronZipDir: path.join(here, 'dist'),
-  icon: existsSync(icon) ? icon : undefined, quiet: true, asar: true, prune: false,
+  icon: path.join(here, 'icon.icon'), quiet: true, asar: true, prune: false,
   afterCopy: [({ buildPath }) => {
     // Electron の保存先とキーチェーンの項目名も検証用に分ける。
     const file = path.join(buildPath, 'package.json')

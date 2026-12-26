@@ -1,6 +1,6 @@
 # Multichat の更新と配布
 
-macOS 27 の Apple Silicon、Node.js 26 と npm、Python 3、Xcode のコマンドラインツール、キーチェーンの Developer ID Application 証明書を使う。リポジトリのルートから実行する。同じ作業ツリーで配布コマンドを重ねない。各コマンドの `--dry-run` は変更、署名、公証送信を行わない。
+macOS 27 の Apple Silicon、Node.js 26 と npm、Python 3、Xcode 26 以降、キーチェーンの Developer ID Application 証明書を使う。リポジトリのルートから実行する。同じ作業ツリーで配布コマンドを重ねない。各コマンドの `--dry-run` は変更、署名、公証送信を行わない。
 
 ## 更新と脆弱性を検出する
 
@@ -30,7 +30,9 @@ scripts/check
 | 検証 | `release/dist/Multichat Verify.app` | `com.yshrkume.multichat.verify` | `Multichat Verify` |
 | 製品 | `release/dist/Multichat.app` | `com.yshrkume.multichat` | `Multichat` |
 
-`release/icon.icns` があれば両方に使う。どちらも asar の整合性検証、Cookie 暗号化、hardened runtime を有効にし、署名を `codesign --verify --deep --strict` で検査する。検証版はコピーした package.json の name と productName も分ける。画面の動きは `scripts/verify-app` で、模擬サービスにつないだ検証版を起動して終了まで確かめる。
+アイコンは両方とも [release/icon.icon](../release/icon.icon) から作る。標準、ダーク、色合い、透明の表示は macOS が描き分ける。編集には Xcode に付属する Icon Composer を使う。`release/icon.icns` はその書き出しで、新しい形式を読めないソフト向けに同梱する。
+
+どちらの版も asar の整合性検証、Cookie 暗号化、hardened runtime を有効にし、署名を `codesign --verify --deep --strict` で検査する。検証版はコピーした package.json の name と productName も分ける。画面の動きは `scripts/verify-app` で、模擬サービスにつないだ検証版を起動して終了まで確かめる。
 
 ## 製品版を公証する
 
