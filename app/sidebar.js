@@ -169,9 +169,10 @@ document.onkeydown = event => {
   const target = event.target
   if (target !== search && !target.matches('.service')) return
   const buttons = Array.from(list.querySelectorAll('li:not([hidden]) .service'))
-  if (target === search && event.key === 'Enter') {
+  if (event.key === 'Enter') {
     event.preventDefault()
-    buttons[0]?.click()
+    const choice = target === search ? buttons[0] : target
+    choice?.click()
     return
   }
   const index = buttons.indexOf(target)
