@@ -244,7 +244,7 @@ def replace_app(rollback, dry):
             if existing and not rollback:
                 rename(staged, BACKUP, BACKUP.exists())
             keep_stage = False
-        except BaseException:
+        except (Exception, SystemExit):
             # 交換を戻せなければ staged にある旧版を消さない。
             keep_stage = True
             try:

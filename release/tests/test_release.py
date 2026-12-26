@@ -186,3 +186,16 @@ class Install(unittest.TestCase):
         with patch.object(run, "latest", change), self.assertRaisesRegex(SystemExit, "エンジン"):
             run.install(False, False)
         self.expect("2", "1")
+
+    def test_interruption_after_rotating_backup_does_not_restore_older_copy(self):
+        rename = run.rename
+
+        def interrupt(src, dst, swap):
+            rename(src, dst, swap)
+            if dst == self.backup:
+                raise KeyboardInterrupt()
+
+        with patch.object(run, "rename", interrupt), self.assertRaises(KeyboardInterrupt):
+            run.install(False, False)
+        self.assertEqual(self.version(self.installed), "3")
+        self.assertEqual(self.version(self.backup), "2")
