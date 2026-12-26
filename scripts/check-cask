@@ -17,11 +17,14 @@ version=$newest
 running() { pgrep -f "^$app/Contents/Frameworks/Multichat Helper \(Renderer\)" >/dev/null; }
 wait_for() { for _ in $(seq 30); do if "$@"; then return; fi; sleep 1; done; echo "check-cask: timed out: $*" >&2; exit 1; }
 stopped() { ! pgrep -f "^$app/" >/dev/null; }
-opens() {
+installed() {
   codesign --verify --deep --strict "$app"
   xcrun stapler validate -q "$app"
   spctl --assess --type execute "$app"
   test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+}
+opens() {
+  installed
   # Nobody can answer "downloaded from the Internet. Are you sure?" here. The checks above passed, so answer yes.
   xattr -p com.apple.quarantine "$app" >/dev/null
   xattr -dr com.apple.quarantine "$app"
@@ -54,11 +57,14 @@ if [ "${1:-}" = upgrade ]; then
   brew install --cask "$cask"
   opens
   git -C "$clone" checkout -q -- Casks/multichat.rb
+  old=$(pgrep -x Multichat)
   brew upgrade --cask "$cask"
-  wait_for stopped
+  # Homebrew opens the app again by itself.
+  wait_for running
+  if ps -p "$old" >/dev/null; then echo "check-cask: the old version still runs" >&2; exit 1; fi
   version=$newest
-  opens
-  echo "PASS upgrade $before to $version quits the running app and opens again"
+  installed
+  echo "PASS upgrade $before to $version quits the running app and opens the new one"
   exit
 fi
 
