@@ -64,7 +64,7 @@ To build an app for `/Applications`, you need macOS 27 and a Developer ID Applic
 
 ## Privacy
 
-Multichat has no server and no analytics. Each service loads its own website and stores its sign-in on your Mac, under `~/Library/Application Support/Multichat`. Multichat reads page titles, unread labels and connection state on your Mac. It does not record messages.
+Multichat has no server and no analytics. Each service loads its own website and stores its sign-in in the data folder on your Mac. That is `~/Library/Application Support/Multichat` for an installed app, or the `--user-data-dir` you chose when you run from source. Multichat reads page titles, unread labels and connection state on your Mac. It does not record messages.
 
 ## Contribute
 

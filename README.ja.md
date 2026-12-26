@@ -58,12 +58,12 @@ npx electron@$(node -p 'require("./release/electron.json").version') app --user-
 | 名前、ミュート、順序、アイコンの背景を変える | アイコンを右クリック |
 | 終了する | ⌘Q。窓を閉じても受信は続く |
 
-- 最初の Slack を特定のワークスペースで開くには、初回起動の前に `~/Library/Application Support/Multichat/workspace.txt` にサブドメインだけを書く。
+- 最初の Slack を特定のワークスペースで開くには、初回起動の前に、データフォルダの `workspace.txt` にサブドメインだけを書く。
 - Discord の件数は、Discord 自身がタイトルに出す数。印だけの未読は0件と扱う。
 
 ## プライバシー
 
-サーバーも利用状況の送信もない。各サービスは自分のサイトを開き、ログインは Mac の `~/Library/Application Support/Multichat` に保存する。Multichat は、ページの題名、未読の表示、接続の状態を Mac の中で読む。メッセージは記録しない。
+サーバーも利用状況の送信もない。各サービスは自分のサイトを開き、ログインは Mac のデータフォルダに保存する。データフォルダは、インストールした版なら `~/Library/Application Support/Multichat`、ソースから動かすなら `--user-data-dir` に指定した場所。Multichat は、ページの題名、未読の表示、接続の状態を Mac の中で読む。メッセージは記録しない。
 
 ## 開発
 

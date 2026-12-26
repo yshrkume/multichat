@@ -3,7 +3,7 @@
 
   usage: scripts/check [bench|machine-lock|swift|release|static|app]...   (default: all)
 
-static and app also run on Linux. The others need macOS.
+static and app also run on Linux, with MULTICHAT_LOCK=build. The others need macOS.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json

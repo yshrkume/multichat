@@ -11,7 +11,7 @@ brew install shellcheck actionlint
 scripts/check
 ```
 
-To run part of it, name the checks. `scripts/check static app` also works on Linux.
+To run part of it, name the checks. On Linux, run `MULTICHAT_LOCK=build scripts/check static app`. The variable skips a lock that only a Mac needs.
 
 CI runs the same script. It adds the macOS checks when you change `bench`, `release` or `scripts`. CI never opens the app, so say in the pull request how you tested anything that people can see.
 
