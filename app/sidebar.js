@@ -2,15 +2,19 @@ const find = selector => document.querySelector(selector)
 const list = find('ol')
 const edit = find('#edit')
 const reload = find('#reload')
-const dialog = find('dialog')
+const dialog = find('#addition')
+const settings = find('#settings')
+const search = find('#search')
+const compact = find('#compact')
 const kind = find('#kind')
 const workspace = find('#workspace')
-const { action, onState } = window.sidebar
+const { action, onState, onSearch } = window.sidebar
 let items = []
 let active
 let editing = false
+let afterExpand
 
-const marks = { slack: '#', gmail: 'M', chatwork: 'C', discord: 'D', messenger: 'M' }
+const titles = new Map(Array.from(kind.options, option => [option.value, option.text]))
 const statuses = new Map([
   ['loading', '読み込み中'],
   ['reconnecting', '再接続中'],
@@ -20,94 +24,229 @@ const statuses = new Map([
   ['ready', ''], ['online', ''], ['connected', ''], ['ok', ''],
 ])
 
-function makeRow(id) {
-  const row = document.createElement('li')
-  row.dataset.id = id
-  const select = document.createElement('button')
-  select.className = 'service'
-  select.onclick = () => action({ type: 'select', id })
-  for (const name of ['mark', 'label', 'badge', 'status']) {
-    const span = document.createElement('span')
-    span.className = name
-    select.append(span)
+function expanded(callback) {
+  if (!document.body.classList.contains('compact')) return callback()
+  if (!afterExpand) action({ type: 'compact' })
+  afterExpand = callback
+}
+
+function configure(id) {
+  const item = items.find(item => item.id === id)
+  find('#settings-heading').textContent = titles.get(item.kind) + ' の設定'
+  const name = find('#name')
+  name.value = item.label
+  find('#mute').checked = item.muted
+  find('#rename').onsubmit = event => {
+    event.preventDefault()
+    if (name.value.trim() !== item.label) action({ type: 'rename', id, name: name.value.trim() })
+    if (find('#mute').checked !== item.muted) action({ type: 'mute', id })
+    settings.close()
   }
-  row.append(select)
-  for (const [step, arrow] of [[-1, '↑'], [1, '↓']]) {
-    const button = document.createElement('button')
-    button.textContent = arrow
+  settings.showModal()
+  name.select()
+}
+find('#dismiss').onclick = () => settings.close()
+
+function makeRow({ id, kind }) {
+  const row = find('#row').content.firstElementChild.cloneNode(true)
+  row.dataset.id = id
+  const [select, up, down, more] = row.children
+  const mark = select.querySelector('.mark')
+  mark.dataset.kind = kind
+  mark.firstElementChild.setAttribute('href', '#icon-' + kind)
+  select.onclick = () => {
+    clearFilter()
+    select.scrollIntoView({ block: 'nearest' })
+    action({ type: 'select', id })
+  }
+  more.onclick = () => expanded(() => configure(id))
+  select.oncontextmenu = event => {
+    event.preventDefault()
+    more.click()
+  }
+  for (const [button, step] of [[up, -1], [down, 1]]) {
     button.onclick = () => {
       const to = items.findIndex(item => item.id === id) + step
       action({ type: 'move', id, to })
     }
-    row.append(button)
   }
   return row
 }
 
 function render() {
-  if (items.length < 2) editing = false
-  edit.hidden = items.length < 2
+  const query = search.value.trim().normalize('NFKC').toLowerCase()
+  if (items.length < 2 || query) editing = false
+  edit.hidden = items.length < 2 || Boolean(query)
   edit.textContent = editing ? '完了' : '並べ替え'
+  document.body.classList.toggle('editing', editing)
   reload.disabled = !items.some(item => item.id === active)
   find('#empty').hidden = items.length !== 0
   const rows = new Map(Array.from(list.children, row => [row.dataset.id, row]))
-  items.forEach(({ id, label, kind, status, unread }, index) => {
-    const row = rows.get(String(id)) ?? makeRow(id)
-    rows.delete(String(id))
-    const [select, up, down] = row.children
-    const [mark, name, badge, detail] = select.children
+  items.forEach((item, index) => {
+    const { id, label, kind, status, unread, muted } = item
+    const row = rows.get(id) ?? makeRow(item)
+    rows.delete(id)
+    const [select, up, down, more] = row.children
+    const [, name, bell, badge, shortcut, detail] = select.children
+    row.hidden = ![label, titles.get(kind)].some(text => text.normalize('NFKC').toLowerCase().includes(query))
+    select.draggable = items.length > 1 && !query
     const message = statuses.get(status) ?? status
     const count = unread === null ? '未読数を取得できません' : '未読' + unread + '件'
-    select.title = [label, count, message].filter(Boolean).join('、')
+    shortcut.textContent = index < 9 ? '⌘' + (index + 1) : ''
+    select.title = [label, shortcut.textContent, muted && '通知をミュート中', count, message].filter(Boolean).join('、')
     select.setAttribute('aria-label', select.title)
     select.setAttribute('aria-current', String(id === active))
-    mark.dataset.kind = kind
-    mark.textContent = marks[kind]
     name.textContent = label
+    bell.toggleAttribute('hidden', !muted)
     badge.hidden = !unread || editing
     badge.textContent = unread > 999 ? '999+' : String(unread)
-    detail.textContent = [message, unread === null && '未読数を取得できません'].filter(Boolean).join('・')
+    detail.textContent = [message, unread === null && (editing ? '未読数不明' : '未読数を取得できません')].filter(Boolean).join('・')
     detail.hidden = !detail.textContent
     up.hidden = down.hidden = !editing
     up.disabled = index === 0
     down.disabled = index === items.length - 1
     up.setAttribute('aria-label', label + 'を上へ移動')
     down.setAttribute('aria-label', label + 'を下へ移動')
+    more.title = label + 'の設定'
+    more.setAttribute('aria-label', more.title)
     const before = list.children[index] ?? null
     if (!row.isConnected) list.insertBefore(row, before)
     else if (row !== before) list.moveBefore(row, before)
   })
   for (const row of rows.values()) row.remove()
+  find('#no-results').hidden = !query || Boolean(find('li:not([hidden])'))
+}
+
+function clearFilter() {
+  if (!search.value) return
+  search.value = ''
+  render()
 }
 
 onState(state => {
-  const changed = active !== state.active
+  const changed = active !== state.active || Boolean(state.compact) !== document.body.classList.contains('compact')
+  if (changed) search.value = ''
+  if (state.compact) editing = false
+  document.body.classList.toggle('compact', Boolean(state.compact))
+  compact.title = state.compact ? 'サイドバーを展開' : 'サイドバーを折りたたむ'
+  compact.setAttribute('aria-label', compact.title)
   items = state.items
   active = state.active
   render()
   if (changed) find('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+  if (afterExpand && !state.compact) {
+    const callback = afterExpand
+    afterExpand = null
+    callback()
+  }
 })
 
+compact.onclick = () => action({ type: 'compact' })
 edit.onclick = () => {
   editing = !editing
   render()
 }
 reload.onclick = () => action({ type: 'reload', id: active })
 
+function focusSearch() {
+  if (find('dialog[open]')) return
+  expanded(() => {
+    search.focus()
+    search.select()
+  })
+}
+onSearch(focusSearch)
+find('#open-search').onclick = focusSearch
+search.oninput = render
+document.onkeydown = event => {
+  if (event.isComposing || find('dialog[open]') || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    if (editing) edit.click()
+    clearFilter()
+    find('[aria-current="true"]')?.focus()
+    return
+  }
+  const target = event.target
+  if (target !== search && !target.matches('.service')) return
+  const buttons = Array.from(list.querySelectorAll('li:not([hidden]) .service'))
+  if (target === search && event.key === 'Enter') {
+    event.preventDefault()
+    buttons[0]?.click()
+    return
+  }
+  const index = buttons.indexOf(target)
+  let next
+  if (event.key === 'ArrowDown') next = index + 1
+  else if (event.key === 'ArrowUp') next = index < 0 ? buttons.length - 1 : index - 1
+  else if (target !== search && event.key === 'Home') next = 0
+  else if (target !== search && event.key === 'End') next = buttons.length - 1
+  else return
+  event.preventDefault()
+  if (next < 0 && !document.body.classList.contains('compact')) search.focus()
+  else buttons[next]?.focus()
+}
+
+let dragging
+const nav = find('nav')
+list.ondragstart = event => {
+  dragging = event.target.closest('li')
+  event.dataTransfer.effectAllowed = 'move'
+  dragging.classList.add('dragging')
+}
+
+function clearDrop() {
+  find('.before, .after')?.classList.remove('before', 'after')
+}
+
+function insertionIndex(y) {
+  for (let i = 0; i < list.children.length; i++) {
+    const rect = list.children[i].getBoundingClientRect()
+    if (y < rect.top + rect.height / 2) return i
+  }
+  return items.length
+}
+
+nav.ondragover = event => {
+  if (!dragging) return
+  event.preventDefault()
+  const index = insertionIndex(event.clientY)
+  clearDrop()
+  if (index === items.length) list.lastElementChild.classList.add('after')
+  else list.children[index].classList.add('before')
+}
+nav.ondragleave = event => {
+  if (!nav.contains(event.relatedTarget)) clearDrop()
+}
+nav.ondrop = event => {
+  if (!dragging) return
+  event.preventDefault()
+  const index = insertionIndex(event.clientY)
+  const id = dragging.dataset.id
+  const from = items.findIndex(item => item.id === id)
+  const to = index > from ? index - 1 : index
+  if (to !== from) action({ type: 'move', id, to })
+}
+list.ondragend = () => {
+  clearDrop()
+  dragging.classList.remove('dragging')
+  dragging = null
+}
+
 function updateWorkspace() {
   workspace.disabled = find('#slack').hidden = kind.value !== 'slack'
   workspace.setCustomValidity('')
 }
 
-find('#add').onclick = () => {
-  find('form').reset()
+find('#add').onclick = () => expanded(() => {
+  dialog.querySelector('form').reset()
   updateWorkspace()
   dialog.showModal()
-}
+})
 find('#cancel').onclick = () => dialog.close()
 kind.onchange = updateWorkspace
 workspace.oninput = () => workspace.setCustomValidity('')
-find('form').onsubmit = event => {
+dialog.querySelector('form').onsubmit = event => {
   event.preventDefault()
   const slug = workspace.disabled ? '' : workspace.value.trim().toLowerCase()
     .replace(/^https?:\/\//, '').replace(/\.slack\.com\/?$/, '')
