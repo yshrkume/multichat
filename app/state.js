@@ -70,7 +70,12 @@ function load(dir) {
   const { x, y, width, height } = saved?.bounds ?? {}
   const bounds = [x, y, width, height].every(Number.isSafeInteger) && width > 0 && height > 0
     ? { x, y, width, height } : undefined
-  return { items, active, bounds, compact: saved.compact === true }
+  const state = { items, active, bounds, compact: saved.compact === true }
+  const now = Date.now()
+  if (Number.isSafeInteger(saved.pauseUntil) && saved.pauseUntil > now && saved.pauseUntil <= now + 4 * 3600000) {
+    state.pauseUntil = saved.pauseUntil
+  }
+  return state
 }
 
 function save(dir, state) {

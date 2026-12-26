@@ -123,3 +123,16 @@ test('Slack の補助表示は本体の新着件数だけを受け付ける', ()
     assert.equal(slackTitleCount(url, other), null)
   }
 })
+
+test('通知の停止は期限内だけ復元し、破損した期限と個別ミュートを分ける', t => {
+  const dir = profile(t)
+  const state = load(dir)
+  state.items[0].muted = true
+  for (const deadline of [Date.now() - 1, 'never', Date.now() + 86400000, Date.now() + 60000]) {
+    state.pauseUntil = deadline
+    save(dir, state)
+    const restored = load(dir)
+    assert.equal(restored.pauseUntil, deadline > Date.now() && deadline < Date.now() + 3600000 ? deadline : undefined)
+    assert.equal(restored.items[0].muted, true)
+  }
+})

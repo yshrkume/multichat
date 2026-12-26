@@ -21,6 +21,7 @@ let state
 let quitting = false
 let sidebarReady = false
 let saveTimer
+let pauseTimer
 const views = new Map()
 
 function persist() {
@@ -94,6 +95,32 @@ function search() {
   win.webContents.send('search')
 }
 
+function muted(item) {
+  return !!item.muted || state.pauseUntil > Date.now()
+}
+
+function syncMute(item) {
+  const wc = views.get(item.id).view.webContents
+  if (!wc.isDestroyed() && !wc.isCrashed()) wc.send('mute', muted(item))
+}
+
+function scheduleResume() {
+  clearTimeout(pauseTimer)
+  if (!state.pauseUntil || quitting) return
+  const remaining = state.pauseUntil - Date.now()
+  if (remaining <= 0) return pauseUntil(0)
+  pauseTimer = setTimeout(scheduleResume, Math.min(remaining, 3600000))
+}
+
+function pauseUntil(deadline) {
+  if (deadline) state.pauseUntil = deadline
+  else delete state.pauseUntil
+  scheduleResume()
+  state.items.forEach(syncMute)
+  persist()
+  menu()
+}
+
 function menu() {
   const current = () => views.get(state.active).view.webContents
   const history = () => current().navigationHistory
@@ -123,6 +150,17 @@ function menu() {
       { label: '進む', accelerator: 'Cmd+]', click: () => history().goForward() },
       { label: '開始ページを開く', click: () => reload(views.get(state.active), true) },
       { label: '再読み込み', accelerator: 'Cmd+R', click: () => reload(views.get(state.active)) }
+    ] },
+    { label: state.pauseUntil ? '通知（停止中）' : '通知', submenu: [
+      ...(state.pauseUntil ? [
+        { label: new Date(state.pauseUntil).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) + ' まで停止中', enabled: false },
+        { label: '通知を再開', click: () => pauseUntil(0) },
+        { type: 'separator' }
+      ] : []),
+      ...[15, 60, 240].map(minutes => ({
+        label: (minutes < 60 ? minutes + '分' : minutes / 60 + '時間') + 'すべての通知を停止',
+        click: () => pauseUntil(Date.now() + minutes * 60000)
+      }))
     ] },
     { role: 'windowMenu' }
   ]))
@@ -179,14 +217,14 @@ function openService(item) {
   const { origin } = services[kind]
   const ses = session.fromPartition(`persist:${id}`)
   const permit = (permission, source) =>
-    !(permission === 'notifications' && item.muted) && allowed(origin, permission, source)
+    !(permission === 'notifications' && muted(item)) && allowed(origin, permission, source)
   ses.setPermissionCheckHandler((_wc, permission, source) => permit(permission, source))
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const source = details.securityOrigin ?? (details.isMainFrame ? wc?.mainFrame.origin : details.requestingUrl)
     callback(permit(permission, source))
   })
   ses.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true })
-  notifications(ses, origin, () => select(id), () => !!item.muted)
+  notifications(ses, origin, () => select(id), () => muted(item))
 
   const view = new WebContentsView({ webPreferences: {
     session: ses, preload: path.join(__dirname, 'service-preload.js'),
@@ -199,7 +237,7 @@ function openService(item) {
   win.contentView.addChildView(view)
   const wc = view.webContents
   wireLinks(service, wc)
-  wc.ipc.on('is-muted', event => { event.returnValue = !!item.muted })
+  wc.ipc.on('is-muted', event => { event.returnValue = muted(item) })
   wc.on('unresponsive', () => {
     service.status = '応答なし'
     publish()
@@ -295,8 +333,7 @@ function action(event, data) {
       } else {
         if (item.muted) delete item.muted
         else item.muted = true
-        const wc = views.get(item.id).view.webContents
-        if (!wc.isDestroyed() && !wc.isCrashed()) wc.send('mute', !!item.muted)
+        syncMute(item)
       }
       persist()
       publish()
@@ -358,12 +395,14 @@ function start() {
   })
   app.on('before-quit', () => {
     quitting = true
+    clearTimeout(pauseTimer)
     persist()
     for (const { view } of views.values()) view.webContents.close()
   })
   app.on('activate', showWindow)
   app.on('second-instance', showWindow)
   powerMonitor.on('resume', () => {
+    scheduleResume()
     for (const service of views.values()) {
       const wc = service.view.webContents
       if (service.retry || wc.isCrashed()) reload(service)
@@ -385,6 +424,7 @@ function start() {
   })
   win.loadURL('multichat://ui/sidebar.html')
   state.items.forEach(openService)
+  scheduleResume()
   layout()
   select(state.active)
 }
