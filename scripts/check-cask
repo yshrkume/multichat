@@ -28,7 +28,10 @@ opens() {
   running || { echo "check-cask: Multichat quit after it opened" >&2; exit 1; }
 }
 
-brew tap yshrkume/multichat "$PWD"
+# On main, follow the README to the letter. A pull request tests its own cask.
+tap=$PWD
+if [ "${GITHUB_REF:-}" = refs/heads/main ]; then tap=https://github.com/yshrkume/multichat.git; fi
+brew tap yshrkume/multichat "$tap"
 brew trust --cask "$cask"
 if [ "${1:-}" = audit ]; then
   brew style "$cask"
