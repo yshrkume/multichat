@@ -1,10 +1,12 @@
 'use strict'
 
-const { contextBridge, ipcRenderer, webFrame } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
 
 const argument = name => process.argv.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
 const kind = argument('--service-kind')
 const id = argument('--service-id')
+let muted = ipcRenderer.sendSync('is-muted') === true
+ipcRenderer.on('mute', (_event, value) => { muted = value === true })
 
 // 数のない印や「99+」を件数に置き換えない。読めないときは画面にその旨を出す。
 function count(text) {
@@ -20,25 +22,61 @@ function chat(title, plain) {
   return plain.test(title) ? 0 : null
 }
 
-function slack(title) {
-  const suffix = /(?:^| - )([\d,]+)\s*(?:new items?|件)(?: - Slack)?$/i.exec(title)
-  if (suffix) return count(suffix[1])
-  if (/^\d+[-_a-z].* - Slack$/i.test(title)) return 0
-  return chat(title, /(?:^| - )Slack$/)
+// ナビゲーションは題名より遅れて現れ、SPA 内の移動で差し替わる。
+// 見つかったらその行と祖先の直下だけを監視し、本文の更新は追わない。
+let navigationObserver
+let lookup
+function watchRow(row, attributes) {
+  if (!document.body) return
+  clearTimeout(lookup)
+  navigationObserver = new MutationObserver(row ? update : () => {
+    // リンクがない間は、本文の更新ごとに画面全体を検索しない。
+    navigationObserver.disconnect()
+    lookup = setTimeout(update, 500)
+  })
+  navigationObserver.observe(row ?? document.body, {
+    childList: true, subtree: true, characterData: !!row, attributeFilter: attributes
+  })
+  for (let node = row?.parentElement; node; node = node.parentElement) {
+    navigationObserver.observe(node, { childList: true })
+  }
 }
 
-let inboxObserver
+function slack(title) {
+  navigationObserver?.disconnect()
+  const tail = title.replace(/ - Slack$/, '').split(' - ').at(-1)
+  const suffix = /^([\d,]+)\s*(?:new items?|(?:new|unread) messages?)$/i.exec(tail) ??
+    /^([\d,]+)\s*件(?:の(?:新着|新しい|未読)(?:アイテム|メッセージ))?$/.exec(tail)
+  if (suffix) return count(suffix[1])
+  if (/^[\d,]+\+\s*(?:件|new |unread )/i.test(tail)) return null
+  const n = chat(title, /(?:^| - )Slack$/)
+  if (n !== null || !title.endsWith(' - Slack')) return n
+  // チャンネル名が数字だけでも未読件数ではない。
+  if (/^\d+(?:\s*[(（](?:Channel|チャンネル)[)）])? - .+ - Slack$/i.test(title)) return 0
+  const row = document.querySelector('[data-sidebar-link-id="Punreads"]')
+  watchRow(row, ['data-sidebar-link-id', 'aria-label'])
+  const label = row?.getAttribute('aria-label')?.trim() ?? ''
+  const total = /^(?:([\d,]+) unread messages?|未読(?:メッセージ)?\s*([\d,]+)\s*件)$/i.exec(label)
+  return total ? count(total[1] ?? total[2]) : null
+}
+
 function gmail(title) {
-  inboxObserver?.disconnect()
+  navigationObserver?.disconnect()
   const inbox = /^(?:Inbox|受信トレイ)(?: \(([^)]+)\))? - /.exec(title)
   if (inbox && (!location.hash || location.hash === '#inbox')) return count(inbox[1] ?? '0')
   // メールを開くと題名が件名になる。左の受信トレイの未読表示だけを見る。
-  const link = document.querySelector('[role="navigation"] a[href$="#inbox"]')
+  const link = document.querySelector(':is(nav,[role="navigation"]) a[href$="#inbox"]')
+  const row = link?.closest('.TN, .aio') ?? link
+  watchRow(row, ['aria-label', 'href', 'role'])
   if (!link) return null
-  inboxObserver ??= new MutationObserver(update)
-  inboxObserver.observe(link, { attributeFilter: ['aria-label'] })
-  const match = /^(?:Inbox ([\d,]+) unread|受信トレイ 未読 ([\d,]+) 件)$/i.exec(link.getAttribute('aria-label'))
-  return match ? count(match[1] ?? match[2]) : null
+  const label = (link.getAttribute('aria-label') || link.textContent).trim()
+  const match = /^Inbox[ ,]+([\d,]+)\s+unread(?: messages?)?$/i.exec(label) ??
+    /^受信トレイ[ 、,]*未読\s*([\d,]+)\s*件$/.exec(label) ??
+    /^受信トレイ[ 、,]*([\d,]+)\s*件の未読メッセージ$/.exec(label)
+  if (match) return count(match[1])
+  const badge = row.querySelector('.bsU')
+  if (badge) return count(badge.textContent.trim())
+  return /^(?:Inbox|受信トレイ)$/i.test(label) ? 0 : null
 }
 
 const services = {
@@ -59,7 +97,7 @@ function atHome() {
 }
 
 // この関数はページ側で実行される。IPC 自体や送信先を選べる関数は渡さない。
-function install(id, notify, clicked, badge, connection) {
+function install(id, isMuted, notify, clicked, badge, connection) {
   const undo = []
   function replace(object, key, make) {
     const original = object && Object.getOwnPropertyDescriptor(object, key)
@@ -68,6 +106,23 @@ function install(id, notify, clicked, badge, connection) {
     Object.defineProperty(object, key, { ...original, value })
     undo.push(() => {
       if (object[key] === value) Object.defineProperty(object, key, original)
+    })
+  }
+
+  // トラックの内容やデバイス情報には触れず、無音の通話や別画面の共有も保護する。
+  const tracks = new Set()
+  function capturing() {
+    for (const ref of tracks) {
+      if (ref.deref()?.readyState !== 'live') tracks.delete(ref)
+    }
+    return tracks.size > 0
+  }
+  for (const method of ['getUserMedia', 'getDisplayMedia']) {
+    replace(window.MediaDevices?.prototype, method, original => async function (...args) {
+      const stream = await Reflect.apply(original, this, args)
+      capturing()
+      for (const track of stream.getTracks()) tracks.add(new WeakRef(track))
+      return stream
     })
   }
 
@@ -93,6 +148,13 @@ function install(id, notify, clicked, badge, connection) {
   replace(window, 'Notification', Original => new Proxy(Original, {
     construct(target, args, newTarget) {
       const options = args[1]
+      if (isMuted()) {
+        // ネイティブ通知は生成時点で配信される。サイトの close / イベント登録は残す。
+        return Object.assign(new EventTarget(), {
+          title: String(args[0]), body: options?.body ?? '', tag: options?.tag ?? '',
+          data: options?.data, close() {}
+        })
+      }
       const tag = options?.tag
       if (id && tag) args[1] = Object.create(options, { tag: { value: id + ':' + tag } })
       const notice = Reflect.construct(target, args, newTarget)
@@ -103,12 +165,13 @@ function install(id, notify, clicked, badge, connection) {
   }))
   // registration.showNotification は Electron が macOS に渡さない。
   replace(window.ServiceWorkerRegistration?.prototype, 'showNotification', () => async function (title, options) {
+    if (isMuted() || Notification.permission !== 'granted') return
     notify({ title: String(title), body: String(options?.body ?? ''), tag: String(options?.tag ?? ''), silent: !!options?.silent })
   })
   // 各ページに Dock の合計を上書きさせない。
   replace(Navigator.prototype, 'setAppBadge', () => async n => badge(n === undefined ? null : Number(n)))
   replace(Navigator.prototype, 'clearAppBadge', () => async () => badge(0))
-  return () => undo.forEach(fn => fn())
+  return { capturing, undo: () => undo.forEach(fn => fn()) }
 }
 
 let previous
@@ -120,17 +183,39 @@ function report(n) {
   ipcRenderer.send('unread', value)
 }
 
+// 入力の本文やキーを保存せず、実際に編集された要素だけを追う。
+const edited = new WeakSet()
+let warned = false
 let disconnected = false
 let recoveryUntil = 0
 let checkConnection
-function verifyConnection() {
-  clearTimeout(checkConnection)
-  checkConnection = setTimeout(() => {
-    if (disconnected && atHome() && navigator.onLine) ipcRenderer.send('disconnected')
-  }, 20000)
+function hasDraft(field) {
+  if (!edited.has(field)) return false
+  if (!field.isContentEditable) return field.textLength > 0
+  if (field.querySelector('img, video, [data-mention-id]')) return true
+  const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const node = walker.currentNode
+    const placeholder = node.parentElement.closest('[aria-hidden=true], [data-slate-placeholder], [data-lexical-placeholder]')
+    if (placeholder && placeholder !== field && field.contains(placeholder)) continue
+    if (/[^\s\u200b\u2060]/u.test(node.data)) return true
+  }
+  return false
 }
 
-let undo
+function verifyConnection(delay = 20000) {
+  clearTimeout(checkConnection)
+  checkConnection = setTimeout(() => {
+    if (!disconnected || !atHome() || !navigator.onLine) return
+    const draft = Array.from(document.querySelectorAll('textarea, [contenteditable]')).some(hasDraft)
+    warned = true
+    if (draft || hooks?.capturing()) ipcRenderer.send('disconnected', true)
+    else ipcRenderer.send('disconnected')
+    verifyConnection(5000)
+  }, delay)
+}
+
+let hooks
 let fromTitle
 function update() {
   if (!atHome()) return
@@ -142,21 +227,23 @@ function update() {
 
 function check() {
   if (!atHome()) {
-    if (undo) {
+    if (hooks) {
       clearTimeout(checkConnection)
       disconnected = false
-      undo()
-      inboxObserver?.disconnect()
-      undo = undefined
+      hooks.undo()
+      clearTimeout(lookup)
+      navigationObserver?.disconnect()
+      hooks = undefined
       fromTitle = undefined
       report(null)
     }
     return
   }
-  undo ??= contextBridge.executeInMainWorld({
+  hooks ??= contextBridge.executeInMainWorld({
     func: install,
     args: [
       id,
+      () => muted,
       data => { if (atHome()) ipcRenderer.send('notification', data) },
       () => { if (atHome()) ipcRenderer.send('notification-click') },
       n => {
@@ -167,8 +254,11 @@ function check() {
       connected => {
         if (self !== top || !atHome()) return
         disconnected = !connected
-        if (connected) clearTimeout(checkConnection)
-        else if (Date.now() < recoveryUntil) verifyConnection()
+        if (connected) {
+          clearTimeout(checkConnection)
+          if (warned) ipcRenderer.send('reconnected')
+          warned = false
+        } else if (Date.now() < recoveryUntil) verifyConnection()
       }
     ]
   })
@@ -179,6 +269,9 @@ if (self.origin === origin) {
   check()
   // Discord などはページを読み直さずにログイン・ログアウトする。
   if (self === top) {
+    window.addEventListener('input', event => {
+      if (event.isTrusted && atHome()) edited.add(event.target)
+    }, true)
     navigation.addEventListener('currententrychange', check)
     window.addEventListener('DOMContentLoaded', () => {
       if (!document.head) return
@@ -200,20 +293,4 @@ if (self === top) {
     resume()
   })
   ipcRenderer.on('resume', resume)
-  ipcRenderer.on('trim', (_event, layout) => {
-    if (!document.hidden || !atHome()) return
-    const start = performance.now()
-    if (layout && document.body) {
-      // スクロール位置を保ち、隠れている間だけレイアウトを捨てる。次の描画時に再構築される。
-      const { scrollWidth, scrollHeight } = document.documentElement
-      const key = webFrame.insertCSS(`html { min-width: ${scrollWidth}px !important; min-height: ${scrollHeight}px !important } body { display: none !important }`, { cssOrigin: 'user' })
-      try {
-        document.elementFromPoint(0, 0)
-      } finally {
-        webFrame.removeInsertedCSS(key)
-      }
-    }
-    webFrame.clearCache()
-    ipcRenderer.send('trimmed', performance.now() - start)
-  })
 }

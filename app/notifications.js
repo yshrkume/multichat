@@ -14,12 +14,12 @@ ipcMain.on('notification-click', event => {
   if (account && event.senderFrame?.origin === account.origin) account.focus()
 })
 
-module.exports = function notifications(session, origin, focus) {
+module.exports = function notifications(session, origin, focus, isMuted = () => false) {
   const groupId = session.storagePath.split(path.sep).at(-1)
   const live = new Map()
 
   function show(data) {
-    if (typeof data?.title !== 'string') return
+    if (isMuted() || typeof data?.title !== 'string') return
     const tag = typeof data.tag === 'string' && data.tag ? data.tag : randomUUID()
     const id = groupId + '#' + tag
     const notice = new Notification({
@@ -41,11 +41,14 @@ module.exports = function notifications(session, origin, focus) {
   accounts.set(session, { origin, focus, show })
   session.registerPreloadScript({ type: 'service-worker', filePath: path.join(__dirname, 'sw-preload.js') })
   const bound = new WeakSet()
-  session.serviceWorkers.on('running-status-changed', ({ versionId, runningStatus }) => {
-    if (runningStatus !== 'starting') return
+  function bind(versionId) {
     const worker = session.serviceWorkers.getWorkerFromVersionID(versionId)
     if (!worker || bound.has(worker.ipc) || URL.parse(worker.scope)?.origin !== origin) return
     bound.add(worker.ipc)
     worker.ipc.on('notification', (_event, data) => show(data))
+  }
+  session.serviceWorkers.on('running-status-changed', ({ versionId, runningStatus }) => {
+    if (runningStatus === 'starting' || runningStatus === 'running') bind(versionId)
   })
+  for (const id of Object.keys(session.serviceWorkers.getAllRunning())) bind(Number(id))
 }

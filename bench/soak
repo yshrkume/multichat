@@ -4,13 +4,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import statistics
 import subprocess
 import sys
 import time
 
 from benchlib.membership import identity, members
 from benchlib.probe import Probe
+from benchlib.trend import summarize
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path("/Applications/Multichat.app/Contents")
@@ -51,19 +51,19 @@ def watch():
             if row["time"] - first["time"] >= 72 * 3600:
                 break
             time.sleep(300)
-    for day in range(3):
-        samples = [r["mib"] for r in values if day <= (r["time"] - first["time"]) / 86400 < day + 1]
-        if not samples:
-            sys.exit("Missing day of samples")
-        print(f"Day {day+1}: {len(samples)} samples, median {statistics.median(samples):.1f} MiB")
-    print("Longest gap (s):", max(b["time"] - a["time"] for a, b in zip(values, values[1:])))
+    summarize(values)
 
 
-if sys.argv[1:] == ["sample"] and os.environ.get("MULTICHAT_LOCK") == "measure":
+if len(sys.argv) == 3 and sys.argv[1] == "report":
+    try:
+        summarize([json.loads(line) for line in Path(sys.argv[2]).read_text().splitlines()])
+    except ValueError as error:
+        sys.exit(str(error))
+elif sys.argv[1:] == ["sample"] and os.environ.get("MULTICHAT_LOCK") == "measure":
     print(json.dumps(sample()))
 elif sys.argv[1:] == ["start"]:
     subprocess.run([LOCK, "build", "--", sys.executable, "-c",
                     "from benchlib.probe import build; build()"], cwd=ROOT / "bench", check=True)
     watch()
 else:
-    sys.exit("usage: bench/soak start")
+    sys.exit("usage: bench/soak start | report FILE")

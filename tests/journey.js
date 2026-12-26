@@ -1,7 +1,7 @@
 'use strict'
 
 // Only packaged in a temporary verification build. Never load an account or contact a service.
-const { app, BrowserWindow, webContents, shell, powerMonitor } = require('electron')
+const { app, BrowserWindow, webContents, shell, powerMonitor, Menu, nativeTheme } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -25,7 +25,7 @@ app.on('session-created', session => {
 })
 
 process.on('uncaughtException', error => { console.error(error); app.exit(1) })
-setTimeout(() => { console.error('Journey timed out'); app.exit(1) }, 100000)
+setTimeout(() => { console.error('Journey timed out'); app.exit(1) }, 150000)
 require('./main')
 
 async function until(name, test, timeout = 12000) {
@@ -47,11 +47,13 @@ async function run() {
   const selected = () => js('document.querySelector("[aria-current=true]")?.closest("li").dataset.id')
   const ids = () => js('Array.from(document.querySelectorAll("li"), row => row.dataset.id)')
   await until('sidebar', () => sidebar.getURL().endsWith('/sidebar.html') && !sidebar.isLoading())
-  const count = pass === 'first' ? 5 : 6
+  const count = pass === 'first' ? 5 : 7
   await until('services', async () => (await ids()).length === count && services().length === count)
   assert.equal(new Set(services().map(w => w.session)).size, count)
   assert.equal(new Set(services().map(w => w.getOSProcessId())).size, count)
+  const renamed = () => js('document.querySelector("li:nth-child(5) .service").title.includes("仕事用") && document.querySelector("li:nth-child(5) .service").title.includes("ミュート")')
   if (pass === 'restore') {
+    assert.ok(await renamed())
     const order = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))
     assert.deepEqual(await ids(), order)
     assert.equal(await selected(), order[4])
@@ -88,11 +90,22 @@ async function run() {
     client.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  await gmail.executeJavaScript(`new Promise((resolve, reject) => {
+  const connect = () => gmail.executeJavaScript(`new Promise((resolve, reject) => {
     window.socket = new WebSocket("ws://127.0.0.1:${server.address().port}/")
     socket.onopen = () => resolve(true)
     socket.onerror = () => reject(Error("loopback connection failed"))
   })`)
+  await connect()
+  await gmail.executeJavaScript('const field = document.createElement("textarea"); document.body.append(field); field.focus()')
+  await gmail.insertText('編集中')
+  socket.destroy()
+  powerMonitor.emit('resume')
+  await until('protect edited draft', () => js('document.querySelector("[data-id=gmail]").innerText.includes("再読み込みを保留")'), 60000)
+  assert.equal(await gmail.executeJavaScript('field.value'), '編集中')
+  await connect()
+  await until('resume after reconnect', async () => !await js('document.querySelector("[data-id=gmail]").innerText.includes("再読み込みを保留")'))
+  await gmail.executeJavaScript('field.remove()')
+  console.log('PASS draft survives interrupted socket and reconnect')
   const beforeLoss = await gmail.executeJavaScript('performance.timeOrigin')
   socket.destroy()
   server.close()
@@ -124,9 +137,45 @@ async function run() {
   await click('#edit')
   await click('li:nth-child(5) .service')
   await until('select second Gmail', async () => await selected() === added)
+  await click('li:nth-child(5) button:last-child')
+  await js('document.querySelector("#name").value = "仕事用"')
+  await click('#mute')
+  await click('#save')
+  await until('rename and mute', renamed)
+  assert.ok(!await js('document.querySelector("[data-id=gmail] .service").title.includes("ミュート")'))
+  await click('#add')
+  await js('kindField.value="slack"; kindField.dispatchEvent(new Event("change")); document.querySelector("#workspace").value="test-two"')
+  await click('#addition [type=submit]')
+  await until('add Slack', async () => (await ids()).length === 7 && services().length === 7)
+  const command = label => Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || []).find(i => i.label === label).click()
+  const capture = async (name, width) => {
+    await delay(220)
+    const image = await sidebar.capturePage({ x: 0, y: 0, width, height: 600 })
+    fs.writeFileSync(path.join(evidence, name + '.png'), image.toPNG())
+  }
+  await click('#compact')
+  await until('compact', () => win.contentView.children.every(view => view.getBounds().x === 64))
+  await capture('compact', 64)
+  command('サービスを検索')
+  await until('search focus', () => js('document.activeElement.id === "search"'))
+  await sidebar.insertText('仕事')
+  await until('filtered', () => js('document.querySelectorAll("li:not([hidden])").length === 1'))
+  sidebar.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
+  sidebar.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+  await until('search selects account', async () => await selected() === added)
+  assert.ok(win.contentView.children.every(view => view.getBounds().x === 216))
+  const second = services().find(w => w !== gmail && w.getURL().startsWith('https://mail.google.com'))
+  command('拡大')
+  assert.equal(second.zoomLevel, 1)
+  assert.equal(gmail.zoomLevel, 0)
+  command('実際のサイズ')
+  assert.equal(second.zoomLevel, 0)
+  nativeTheme.themeSource = 'dark'
+  await capture('dark', 216)
+  nativeTheme.themeSource = 'light'
+  await capture('sidebar', 216)
+  console.log('PASS rename, mute, compact, search, zoom, light and dark')
   fs.writeFileSync(path.join(evidence, 'order.json'), JSON.stringify(await ids()))
-  const capture = await sidebar.capturePage({ x: 0, y: 0, width: 216, height: 540 })
-  fs.writeFileSync(path.join(evidence, 'sidebar.png'), capture.toPNG())
   console.log('PASS switching, badge, external handoff, add and reorder')
 }
 
