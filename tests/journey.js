@@ -25,7 +25,7 @@ app.on('session-created', session => {
 })
 
 process.on('uncaughtException', error => { console.error(error); app.exit(1) })
-setTimeout(() => { console.error('Journey timed out'); app.exit(1) }, 100000)
+setTimeout(() => { console.error('Journey timed out'); app.exit(1) }, 150000)
 require('./main')
 
 async function until(name, test, timeout = 12000) {
@@ -90,11 +90,22 @@ async function run() {
     client.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  await gmail.executeJavaScript(`new Promise((resolve, reject) => {
+  const connect = () => gmail.executeJavaScript(`new Promise((resolve, reject) => {
     window.socket = new WebSocket("ws://127.0.0.1:${server.address().port}/")
     socket.onopen = () => resolve(true)
     socket.onerror = () => reject(Error("loopback connection failed"))
   })`)
+  await connect()
+  await gmail.executeJavaScript('const field = document.createElement("textarea"); document.body.append(field); field.focus()')
+  await gmail.insertText('編集中')
+  socket.destroy()
+  powerMonitor.emit('resume')
+  await until('protect edited draft', () => js('document.querySelector("[data-id=gmail]").innerText.includes("再読み込みを保留")'), 60000)
+  assert.equal(await gmail.executeJavaScript('field.value'), '編集中')
+  await connect()
+  await until('resume after reconnect', async () => !await js('document.querySelector("[data-id=gmail]").innerText.includes("再読み込みを保留")'))
+  await gmail.executeJavaScript('field.remove()')
+  console.log('PASS draft survives interrupted socket and reconnect')
   const beforeLoss = await gmail.executeJavaScript('performance.timeOrigin')
   socket.destroy()
   server.close()
