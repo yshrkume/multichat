@@ -3,7 +3,7 @@
 const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, powerMonitor, protocol, screen, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
-const { services, startURL, navigation, allowed } = require('./services')
+const { slackTitleCount, services, startURL, navigation, allowed } = require('./services')
 const { load, save, add, move, label, rename } = require('./state')
 const notifications = require('./notifications')
 
@@ -40,8 +40,8 @@ function changed() {
 function publish() {
   if (quitting || win.isDestroyed()) return
   const items = state.items.map(item => {
-    const { unread, status } = views.get(item.id)
-    return { id: item.id, kind: item.kind, label: label(item), muted: !!item.muted, unread, status }
+    const { unread, status, titleCount } = views.get(item.id)
+    return { id: item.id, kind: item.kind, label: label(item), muted: !!item.muted, unread: unread ?? titleCount ?? null, status }
   })
   app.setBadgeCount(items.reduce((sum, item) => sum + (item.unread ?? 0), 0))
   if (sidebarReady) win.webContents.send('state', { items, active: state.active, compact: state.compact })
@@ -248,7 +248,21 @@ function openService(item) {
     if (isMainFrame && code !== -3) retry(service)
   })
   wc.on('render-process-gone', () => retry(service))
+  if (kind === 'slack') {
+    function refreshTitle() {
+      const count = slackTitleCount(wc.getURL(), wc.getTitle())
+      if (service.titleCount === count) return
+      service.titleCount = count
+      if (service.unread === null) publish()
+    }
+    wc.on('page-title-updated', refreshTitle)
+    wc.on('did-finish-load', refreshTitle)
+    wc.on('did-navigate-in-page', (_event, _url, main) => {
+      if (main) refreshTitle()
+    })
+  }
   wc.on('did-navigate', () => {
+    service.titleCount = null
     service.unread = null
     publish()
   })

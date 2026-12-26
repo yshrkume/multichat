@@ -109,3 +109,17 @@ test('7件の名前とミュート、幅を破損後も復元し、別アカウ�
     assert.equal(label(restored.items[6]), 'Gmail 2')
   }
 })
+
+test('Slack の補助表示は本体の新着件数だけを受け付ける', () => {
+  const { slackTitleCount } = require('../app/services')
+  const url = 'https://app.slack.com/client/T1'
+  const title = '2026 (Channel) - Team - 1,234 new items - Slack'
+  assert.equal(slackTitleCount(url, title), 1234)
+  assert.equal(slackTitleCount(url, 'Team - 3 件の新着メッセージ - Slack'), 3)
+  for (const other of ['https://app.slack.com/login', 'https://app.slack.com/client-test', 'https://app.slack.com.example.org/client/']) {
+    assert.equal(slackTitleCount(other, title), null)
+  }
+  for (const other of ['2026 - Team - Slack', '99+ new items - Slack', '4,1 new items', '999999999999999999 new items']) {
+    assert.equal(slackTitleCount(url, other), null)
+  }
+})
