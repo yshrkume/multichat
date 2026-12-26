@@ -32,11 +32,15 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   class WebSocket {
     addEventListener(name, fn) { this[name] = fn }
   }
-  const world = { WebSocket, Notification, ServiceWorkerRegistration, Navigator, EventTarget, location, origin: location.origin }
+  class MediaDevices {
+    async getDisplayMedia() { return this.stream }
+    async getUserMedia() { return this.stream }
+  }
+  const world = { MediaDevices, WebSocket, Notification, ServiceWorkerRegistration, Navigator, EventTarget, location, origin: location.origin }
   world.self = world.window = world
   world.top = frame ? { location } : world
   const electron = {
-    ipcRenderer: { on, send: (...args) => sent.push(structuredClone(args)) },
+    ipcRenderer: { on, sendSync: () => muted, send: (...args) => sent.push(structuredClone(args)) },
     webFrame: {
       insertCSS(css) { layout.push(css); return 'key' },
       removeInsertedCSS: key => layout.push(key),
@@ -48,7 +52,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   }
   const file = worker ? 'sw-preload.js' : 'service-preload.js'
   vm.runInNewContext(readFileSync(join(__dirname, '..', 'app', file), 'utf8'), {
-    require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id, '--muted=' + Number(muted)] },
+    require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id] },
     navigator: { onLine: true },
     setTimeout(fn) { events.timeout = fn; return fn },
     clearTimeout(fn) { if (events.timeout === fn) delete events.timeout },
@@ -73,7 +77,7 @@ for (const [kind, url, cases] of [
   ['slack', 'https://app.slack.com/client/T1', [
     ['2026-goals - Team - Slack', 0], ['general (Channel) - Team 24 - Slack', 0], ['general - Team 24 - 2 new items - Slack', 2],
     ['* general - Team - Slack', null], ['(1) general - Team - Slack', 1], ['general - 23 件 - Slack', 23],
-    ['2026 - Team - Slack', 0], ['2026 (Channel) - Team - Slack', 0],
+    ['2026 - Team - Slack', 0], ['2026 (Channel) - Team - 99+ new items - Slack', null], ['2026 (Channel) - Team - Slack', 0],
     ['general - Team - 2 件の新着アイテム - Slack', 2], ['general - Team - 99+ 件の新着アイテム - Slack', null],
     ['general - Team - 8 件の新しいアイテム - Slack', 8], ['general - Team - 1,500 unread messages - Slack', 1500]
   ]],
@@ -270,4 +274,26 @@ test('編集した欄が残るときは再読み込みを保留し、再接続�
   assert.deepEqual(p.sent.at(-1), ['disconnected', true])
   new p.world.WebSocket().open({ isTrusted: true })
   assert.deepEqual(p.sent.at(-1), ['reconnected'])
+})
+
+test('空の編集欄は復帰を妨げず、無音の通話と画面共有はトラック終了まで保護する', async () => {
+  for (const method of ['getUserMedia', 'getDisplayMedia']) {
+    const p = page('discord', discord, 'Discord')
+    const field = { isContentEditable: true, textContent: '', querySelector: () => null }
+    p.document.querySelectorAll = () => [field]
+    p.events.input({ isTrusted: true, target: field })
+    const media = new p.world.MediaDevices()
+    const track = { readyState: 'live' }
+    media.stream = { getTracks: () => [track] }
+    assert.equal(await media[method](), media.stream)
+    const socket = new p.world.WebSocket()
+    socket.open({ isTrusted: true })
+    socket.close({ isTrusted: true, wasClean: false })
+    p.events.resume()
+    p.events.timeout()
+    assert.deepEqual(p.sent.at(-1), ['disconnected', true])
+    track.readyState = 'ended'
+    p.events.timeout()
+    assert.deepEqual(p.sent.at(-1), ['disconnected'])
+  }
 })

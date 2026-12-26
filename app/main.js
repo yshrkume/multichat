@@ -199,7 +199,7 @@ function openService(item) {
 
   const view = new WebContentsView({ webPreferences: {
     session: ses, preload: path.join(__dirname, 'service-preload.js'),
-    additionalArguments: [`--service-kind=${kind}`, `--service-id=${id}`, `--muted=${item.muted ? 1 : 0}`],
+    additionalArguments: [`--service-kind=${kind}`, `--service-id=${id}`],
     sandbox: true, contextIsolation: true, focusOnNavigation: false
   } })
   const service = { ...item, view, unread: null, status: '読み込み中', failures: 0 }
@@ -208,7 +208,7 @@ function openService(item) {
   win.contentView.addChildView(view)
   const wc = view.webContents
   wireLinks(service, wc)
-  wc.on('dom-ready', () => wc.send('mute', !!item.muted))
+  wc.ipc.on('is-muted', event => { event.returnValue = !!item.muted })
   wc.on('unresponsive', () => {
     service.status = '応答なし'
     publish()
@@ -242,8 +242,10 @@ function openService(item) {
   wc.ipc.on('disconnected', (event, draft) => {
     if (event.senderFrame !== wc.mainFrame || wc.mainFrame.origin !== origin) return
     if (!draft && !wc.isCurrentlyAudible() && !wc.isBeingCaptured()) return reload(service)
-    service.status = paused
-    publish()
+    if (service.status !== paused) {
+      service.status = paused
+      publish()
+    }
   })
   wc.ipc.on('reconnected', event => {
     if (event.senderFrame !== wc.mainFrame || wc.mainFrame.origin !== origin || service.status !== paused) return

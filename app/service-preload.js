@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron')
 const argument = name => process.argv.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
 const kind = argument('--service-kind')
 const id = argument('--service-id')
-let muted = argument('--muted') === '1'
+let muted = ipcRenderer.sendSync('is-muted') === true
 ipcRenderer.on('mute', (_event, value) => { muted = value === true })
 
 // 数のない印や「99+」を件数に置き換えない。読めないときは画面にその旨を出す。
@@ -42,6 +42,7 @@ function slack(title) {
   const suffix = /^([\d,]+)\s*(?:new items?|(?:new|unread) messages?)$/i.exec(tail) ??
     /^([\d,]+)\s*件(?:の(?:新着|新しい|未読)(?:アイテム|メッセージ))?$/.exec(tail)
   if (suffix) return count(suffix[1])
+  if (/^[\d,]+\+\s*(?:件|new |unread )/i.test(tail)) return null
   const n = chat(title, /(?:^| - )Slack$/)
   if (n !== null || !title.endsWith(' - Slack')) return n
   // チャンネル名が数字だけでも未読件数ではない。
@@ -102,6 +103,23 @@ function install(id, isMuted, notify, clicked, badge, connection) {
     })
   }
 
+  // トラックの内容やデバイス情報には触れず、無音の通話や別画面の共有も保護する。
+  const tracks = new Set()
+  function capturing() {
+    for (const ref of tracks) {
+      if (ref.deref()?.readyState !== 'live') tracks.delete(ref)
+    }
+    return tracks.size > 0
+  }
+  for (const method of ['getUserMedia', 'getDisplayMedia']) {
+    replace(window.MediaDevices?.prototype, method, original => async function (...args) {
+      const stream = await Reflect.apply(original, this, args)
+      capturing()
+      for (const track of stream.getTracks()) tracks.add(new WeakRef(track))
+      return stream
+    })
+  }
+
   // 接続先や内容は渡さず、確立済みの接続がすべて異常終了したときだけ知らせる。
   let open = 0
   let active = true
@@ -147,7 +165,7 @@ function install(id, isMuted, notify, clicked, badge, connection) {
   // 各ページに Dock の合計を上書きさせない。
   replace(Navigator.prototype, 'setAppBadge', () => async n => badge(n === undefined ? null : Number(n)))
   replace(Navigator.prototype, 'clearAppBadge', () => async () => badge(0))
-  return () => undo.forEach(fn => fn())
+  return { capturing, undo: () => undo.forEach(fn => fn()) }
 }
 
 let previous
@@ -165,19 +183,20 @@ let warned = false
 let disconnected = false
 let recoveryUntil = 0
 let checkConnection
-function verifyConnection() {
+function verifyConnection(delay = 20000) {
   clearTimeout(checkConnection)
   checkConnection = setTimeout(() => {
     if (!disconnected || !atHome() || !navigator.onLine) return
     const draft = Array.from(document.querySelectorAll('textarea, [contenteditable]')).some(field =>
-      edited.has(field) && (field.isContentEditable ? !field.matches(':empty') : field.textLength > 0))
+      edited.has(field) && (field.isContentEditable ? field.textContent.trim() || field.querySelector('img,video,[contenteditable=false]') : field.textLength > 0))
     warned = true
-    if (draft) ipcRenderer.send('disconnected', true)
+    if (draft || hooks?.capturing()) ipcRenderer.send('disconnected', true)
     else ipcRenderer.send('disconnected')
-  }, 20000)
+    verifyConnection(5000)
+  }, delay)
 }
 
-let undo
+let hooks
 let fromTitle
 function update() {
   if (!atHome()) return
@@ -189,18 +208,18 @@ function update() {
 
 function check() {
   if (!atHome()) {
-    if (undo) {
+    if (hooks) {
       clearTimeout(checkConnection)
       disconnected = false
-      undo()
+      hooks.undo()
       navigationObserver?.disconnect()
-      undo = undefined
+      hooks = undefined
       fromTitle = undefined
       report(null)
     }
     return
   }
-  undo ??= contextBridge.executeInMainWorld({
+  hooks ??= contextBridge.executeInMainWorld({
     func: install,
     args: [
       id,
