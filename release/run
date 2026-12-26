@@ -187,7 +187,7 @@ def install(rollback, dry):
         info = os.fstat(fd)
         if info.st_uid != os.getuid() or info.st_mode & 0o077:
             sys.exit("退避フォルダの所有者または権限が不正です")
-        # machine-lock の build は複数の作業ツリーで同時に取得できる。
+        # 別の作業ツリーからの同時実行を防ぐ。
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -270,9 +270,6 @@ def main():
     args = parser.parse_args()
     if args.verify and args.action != "build":
         parser.error("--verify は build 専用です")
-    if not os.environ.get("MULTICHAT_LOCK"):
-        lock = HERE.parent / "scripts/machine-lock"
-        os.execv(lock, [lock, "build", "--", HERE / "run", *sys.argv[1:]])
     if args.action == "check-update":
         check_update()
     elif args.action in ("build", "update"):

@@ -1,8 +1,0 @@
-ts	phase	decision	why	evidence	result
-2026-12-26T00:51:00Z	state	設定を主副の2つに保存	破損で追加アカウントに戻れなくなる	tests/state.test.js	7件の復元と入力検証
-2026-12-26T00:52:00Z	design	検索に⌥⌘Kを割り当てる	SlackとDiscordの⌘Kを維持	docs/research/daily-products.md	サービス本文は検索しない
-2026-12-26T00:57:00Z	design	通常幅216pxと折りたたみ64px	長い名前と取得不能の説明は通常幅で判別しやすい	tests/journey.js	名前とアイコンを残し状態を併記
-2026-12-26T01:01:00Z	performance	画面の更新後の色だけを測る	古い内容が先に出る	bench/daily/measure.py	7件の現行版は30回のp95が139.46ms
-2026-12-26T01:04:00Z	recovery	入力欄や通話を保護し保留中は再判定	失われた接続だけに基づく再読み込みは入力を消す	tests/unread.test.js	単体試験で空欄と無音の通話を区別
-2026-12-26T01:53:05Z	notifications	停止期限とアカウント別ミュートを分離	会議後に個別設定を復元する手間をなくす	tests/journey.js	署名した模擬版で停止・再開・再起動を確認。実配達は未確認
-2026-12-26T04:35:55Z	soak	72時間試験の各測定では、操作が途切れるのを待たない	使っている間は120秒の無操作を待ち続け、測定の間隔が17分と19分に開いた。メモリを読むだけで画面は動かさない	evidence/raw/soak/20261226-121523.jsonl	上限の900秒は変えない。ほかの計測とは引き続き重ねない

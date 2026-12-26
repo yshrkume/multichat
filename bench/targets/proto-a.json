@@ -1,7 +1,0 @@
-{
-  "name": "proto-a",
-  "app": "~/multichat-lab/bench/pinned/proto-a/ProtoA.app",
-  "dataDir": "~/multichat-lab/bench/proto-a-data",
-  "config": {"policy": "active"},
-  "args": ["--config", "{config}"]
-}

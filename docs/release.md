@@ -1,6 +1,6 @@
 # Multichat の更新と配布
 
-macOS 27 の Apple Silicon、Node.js 26 と npm、Python 3、Xcode のコマンドラインツール、キーチェーンの Developer ID Application 証明書を使う。リポジトリのルートから実行する。`release/run` は自分で `scripts/machine-lock build --` を取る。同じ作業ツリーで配布コマンドを重ねない。各コマンドの `--dry-run` は変更、署名、公証送信を行わない。
+macOS 27 の Apple Silicon、Node.js 26 と npm、Python 3、Xcode のコマンドラインツール、キーチェーンの Developer ID Application 証明書を使う。リポジトリのルートから実行する。同じ作業ツリーで配布コマンドを重ねない。各コマンドの `--dry-run` は変更、署名、公証送信を行わない。
 
 ## 更新と脆弱性を検出する
 
@@ -8,7 +8,7 @@ GitHub Actions の [Release audit](../.github/workflows/release-audit.yml) は�
 
 ```sh
 release/run check-update
-(cd release && ../scripts/machine-lock build -- npm audit --package-lock-only --include=dev --ignore-scripts --audit-level=low)
+(cd release && npm audit --package-lock-only --include=dev --ignore-scripts --audit-level=low)
 ```
 
 `check-update` は Electron の最新安定版と固定版の差、同じ版の arm64 用 SHA-256 の不一致、取得失敗をエラーにする。版が違えば下の手順で更新する。照合できない場合は配布元と通信状況を調べる。npm の監査は配布ツールの間接依存も含む。指摘があれば修正版を確認し、依存とロックファイルを更新して再監査する。どちらもファイルを自動更新しない。
@@ -30,7 +30,7 @@ scripts/check
 | 検証 | `release/dist/Multichat Verify.app` | `com.yshrkume.multichat.verify` | `Multichat Verify` |
 | 製品 | `release/dist/Multichat.app` | `com.yshrkume.multichat` | `Multichat` |
 
-`release/icon.icns` があれば両方に使う。どちらも asar の整合性検証、Cookie 暗号化、hardened runtime を有効にし、署名を `codesign --verify --deep --strict` で検査する。検証版はコピーした package.json の name と productName も分ける。画面操作は [共通条件](prototypes.md) に従い、`scripts/machine-lock measure --` 内で検証版を起動して終了まで確認する。[合格基準](brief.md) の実測は署名検証と別に行う。
+`release/icon.icns` があれば両方に使う。どちらも asar の整合性検証、Cookie 暗号化、hardened runtime を有効にし、署名を `codesign --verify --deep --strict` で検査する。検証版はコピーした package.json の name と productName も分ける。画面の動きは `scripts/verify-app` で、模擬サービスにつないだ検証版を起動して終了まで確かめる。
 
 ## 製品版を公証する
 

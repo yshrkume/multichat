@@ -1,8 +1,0 @@
-{
-  "name": "minwk",
-  "app": "~/multichat-lab/bench/MinWK.app",
-  "dataDir": "~/multichat-lab/bench/minwk-data",
-  "config": {},
-  "args": ["--config", "{config}"],
-  "window": [60, 60, 1280, 828]
-}
