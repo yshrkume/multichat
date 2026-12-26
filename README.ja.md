@@ -9,7 +9,10 @@
 
 <p align="center"><a href="#ソースから動かす">ソースから動かす</a> · <a href="docs/release.md">ビルドと署名</a> · <a href="README.md">English</a></p>
 
-<p align="center"><img src=".github/assets/sidebar.png" width="588" alt="アイコンの列と、検索の引き出し（ライトとダーク）"></p>
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/window-dark.png">
+  <img src=".github/assets/window-light.png" width="800" alt="Multichat の窓。7つのアカウントのアイコンの列と、中身を伏せた Slack のページ">
+</picture></p>
 
 非公式のアプリ。Slack、Google、Chatwork、Discord、Meta とは関係がない。
 
@@ -74,7 +77,12 @@ npx electron@$(node -p 'require("./release/electron.json").version') app --user-
 | ページを読み直す | ⌘R |
 | アカウントを足す | サイドバー下の「＋」 |
 | 名前、ミュート、順序、アイコンの背景を変える | アイコンを右クリック |
+| 窓を動かす | アイコンの列の空き、またはページの周りの細い縁をドラッグ。0.4.3 までは題名の帯をドラッグ |
 | 終了する | ⌘Q。窓を閉じても受信は続く |
+
+検索を開くと、列が広がり、名前とショートカットが出る。
+
+<p align="center"><img src=".github/assets/search.png" width="488" alt="検索の引き出し（ライトとダーク）"></p>
 
 - 最初の Slack を特定のワークスペースで開くには、初回起動の前に、データフォルダの `workspace.txt` にサブドメインだけを書く。
 - Discord の件数は、Discord 自身がタイトルに出す数。印だけの未読は0件と扱う。
