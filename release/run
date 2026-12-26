@@ -2,12 +2,14 @@
 """Apple Silicon 版をビルドし、公証済みのアプリを入れ替える。"""
 import argparse
 import ctypes
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,11 +36,47 @@ def download(url, *args):
                    "--max-time", "300", *args, url)
 
 
-def latest():
-    version = json.loads(download("https://registry.npmjs.org/electron/latest"))["version"]
+def stable(version):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         sys.exit("Electron の安定版を確認できません")
     return version
+
+
+def latest():
+    return stable(json.loads(download("https://registry.npmjs.org/electron/latest"))["version"])
+
+
+def pinned():
+    pin = json.loads(PIN.read_text())
+    stable(pin["version"])
+    if not re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]):
+        sys.exit("固定した SHA-256 が不正です")
+    return pin
+
+
+def release_url(version):
+    return f"https://github.com/electron/electron/releases/download/v{version}/"
+
+
+def archive_name(version):
+    return f"electron-v{version}-darwin-arm64.zip"
+
+
+def upstream(pin):
+    version = latest()
+    checksums = download(release_url(version) + "SHASUMS256.txt").decode()
+    matches = re.findall(r"^([0-9a-f]{64}) [ *]" + re.escape(archive_name(version)) + "$", checksums, re.M)
+    if len(matches) != 1 or (version == pin["version"] and matches[0] != pin["sha256"]):
+        sys.exit("公式の SHA-256 を確認できません")
+    return dict(version=version, sha256=matches[0])
+
+
+def check_update():
+    pin = pinned()
+    current = upstream(pin)
+    if current != pin:
+        sys.exit(f"Electron {pin['version']} → {current['version']}。release/run update で検証してください")
+    print(f"Electron {pin['version']}  arm64 SHA-256 照合済み")
 
 
 def rename(src, dst, swap):
@@ -66,18 +104,13 @@ def check(app, bundle=ID, notarized=False):
 
 
 def build(update, verify, dry):
-    pin = json.loads(PIN.read_text())
-    version = latest() if update else pin["version"]
+    pin = pinned()
+    if update:
+        pin = upstream(pin)
+    version = pin["version"]
     name = "Multichat Verify" if verify else "Multichat"
     bundle = ID + ".verify" if verify else ID
-    url = f"https://github.com/electron/electron/releases/download/v{version}/"
-    archive = DIST / f"electron-v{version}-darwin-arm64.zip"
-    if update:
-        checksums = download(url + "SHASUMS256.txt").decode()
-        match = re.search(r"^([0-9a-f]{64}) [ *]" + re.escape(archive.name) + "$", checksums, re.M)
-        if not match or (version == pin["version"] and match[1] != pin["sha256"]):
-            sys.exit("公式の SHA-256 を確認できません")
-        pin = dict(version=version, sha256=match[1])
+    archive = DIST / archive_name(version)
     print(f"{name} ({bundle})  Electron {version}  {pin['sha256']}", flush=True)
     if dry:
         return
@@ -86,7 +119,7 @@ def build(update, verify, dry):
         stage = Path(tmp)
         source = archive if archive.exists() else stage / archive.name
         if not source.exists():
-            download(url + archive.name, "-o", source)
+            download(release_url(version) + archive.name, "-o", source)
         if hashlib.sha256(source.read_bytes()).hexdigest() != pin["sha256"]:
             sys.exit(f"SHA-256 が一致しません {source}")
         if source != archive:
@@ -140,45 +173,91 @@ def signature(app):
 
 
 def install(rollback, dry):
+    folder = BACKUP.parent
+    if folder.is_symlink() or BACKUP.is_symlink() or INSTALLED.is_symlink():
+        sys.exit("配置先または退避先がリンクです")
+    if not folder.exists():
+        if rollback:
+            sys.exit("退避版がありません")
+        if dry:
+            return replace_app(rollback, dry)
+        folder.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            sys.exit("退避フォルダの所有者または権限が不正です")
+        # machine-lock の build は複数の作業ツリーで同時に取得できる。
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("別のインストールまたは復旧が進行中です")
+        replace_app(rollback, dry)
+    finally:
+        os.close(fd)
+
+
+def require_stopped():
+    if subprocess.run(["pgrep", "-x", "Multichat"], capture_output=True).returncode != 1:
+        sys.exit("Multichat を終了してから実行してください")
+
+
+def replace_app(rollback, dry):
     source = BACKUP if rollback else APP
-    if BACKUP.parent.is_symlink():
-        sys.exit("退避先がリンクです")
-    check(source, notarized=True)
+    version = check(source, notarized=True)
+    if not rollback and version != latest():
+        sys.exit("最新の安定版で作り直してください")
+    new_team, new_hash = signature(source)
     existing = INSTALLED.exists()
     if existing:
-        check(INSTALLED)
+        # 次の rollback が受け付ける版だけを退避する。
+        check(INSTALLED, notarized=not rollback)
         old_team, old_hash = signature(INSTALLED)
-        new_team, new_hash = signature(source)
         if old_team != new_team:
             sys.exit("署名のチームが一致しません")
         if new_hash == old_hash:
             print("同じ署名のアプリがインストール済みです")
             return
-    if subprocess.run(["pgrep", "-x", "Multichat"], capture_output=True).returncode != 1:
-        sys.exit("Multichat を終了してから実行してください")
+    if not rollback and BACKUP.exists():
+        check(BACKUP)
+    require_stopped()
     if dry:
         return
-    BACKUP.parent.mkdir(mode=0o700, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=BACKUP.parent) as tmp:
-        staged = BACKUP if rollback else Path(tmp) / APP.name
+
+    staged = BACKUP if rollback else Path(tempfile.mkdtemp(dir=BACKUP.parent)) / APP.name
+    keep_stage = False
+    try:
         if not rollback:
-            if BACKUP.exists():
-                check(BACKUP)
             command("ditto", APP, staged)
             check(staged, notarized=True)
+            if signature(staged) != (new_team, new_hash):
+                sys.exit("コピー中にアプリの署名が変わりました")
+            require_stopped()
         rename(staged, INSTALLED, existing)
         try:
             check(INSTALLED, notarized=True)
+            if signature(INSTALLED) != (new_team, new_hash):
+                sys.exit("配置後の署名が一致しません")
             if existing and not rollback:
                 rename(staged, BACKUP, BACKUP.exists())
         except BaseException:
-            rename(INSTALLED, staged, existing)
+            # 交換を戻せなければ staged にある旧版を消さない。
+            keep_stage = True
+            try:
+                rename(INSTALLED, staged, existing)
+            except OSError:
+                print(f"復旧に失敗しました。配置先と退避先を確認してください {staged}", file=sys.stderr)
+                raise
+            keep_stage = False
             raise
+    finally:
+        if not rollback and not keep_stage:
+            shutil.rmtree(staged.parent)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["update", "build", "notarize", "assess", "install", "rollback"])
+    parser.add_argument("action", choices=["check-update", "update", "build", "notarize", "assess", "install", "rollback"])
     parser.add_argument("--verify", action="store_true", help="検証版をビルド")
     parser.add_argument("--dry-run", action="store_true", help="変更や送信をせず事前確認だけ行う")
     args = parser.parse_args()
@@ -187,7 +266,9 @@ def main():
     if not os.environ.get("MULTICHAT_LOCK"):
         lock = HERE.parent / "scripts/machine-lock"
         os.execv(lock, [lock, "build", "--", HERE / "run", *sys.argv[1:]])
-    if args.action in ("build", "update"):
+    if args.action == "check-update":
+        check_update()
+    elif args.action in ("build", "update"):
         build(args.action == "update", args.verify or args.action == "update", args.dry_run)
     elif args.action == "notarize":
         notarize(args.dry_run)
