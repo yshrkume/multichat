@@ -8,3 +8,4 @@ ts	phase	decision	why	evidence	result
 2026-12-26T05:21:34Z	unread	担当の種類と番号は、preload が本体に同期 IPC で聞く。additionalArguments はやめる	起動引数はプロセスの起動時にしか付かない。Slack のワークスペース画面は COOP を返すので、遷移先が Service Worker 用に先に起動したプロセスに載ることがあり、担当を知らない preload は未読、ミュート、通知の橋渡し、切断の検知をすべて止めていた	実機の描画プロセス12個のうち slack の引数を持つものは0個。tests/journey.js の restore で同じ順序を作ると旧版は失敗する	描画プロセスの数は変わらない（5サービスで新旧とも6個、各3回）
 2026-12-26T05:21:34Z	unread	本体側の slackTitleCount を消す	preload と同じ題名を読むだけの補助で、件数があるときだけ数字を出し、上の不具合を隠していた	app/services.js、app/main.js	Slack の件数は preload の1か所で読む
 2026-12-26T05:21:34Z	unread	Discord の「• 」は0件と読む	Discord の公開コードでは、メンションの合計が0で未読だけがあるときに付く印。件数は取得できている	discord.com が配信している JavaScript の題名の処理	スマホの表示との照合は実アカウントで行う
+2026-12-26T06:08:44Z	session	終了時に各ページの beforeunload を待ってから閉じる。待つのは2秒まで	Discord は窓とページの幅の差が160を超えると開発者ツールが開いているとみなし、ログインを保存領域から消す。書き戻すのは beforeunload のときだけで、これまでは送っていなかった	Discord の公開コードをまねたページで、0.3.0 の幅216と0.4.1の拡大時に再起動後のログインが消えた。tests/journey.js	修正後はどちらも残る。応答しないページがあっても約1秒で終わる

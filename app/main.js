@@ -420,11 +420,27 @@ function start() {
     event.preventDefault()
     win.hide()
   })
-  app.on('before-quit', () => {
+  let closed = false
+  app.on('before-quit', event => {
+    if (closed) return
+    event.preventDefault()
+    if (quitting) return
     quitting = true
     clearTimeout(pauseTimer)
     persist()
-    for (const { view } of views.values()) view.webContents.close()
+    const finish = () => {
+      if (closed) return
+      closed = true
+      app.quit()
+    }
+    // Discord は閉じる直前にログインを書き戻す。応答しないページは待ち続けない。
+    setTimeout(finish, 2000)
+    Promise.all(Array.from(views.values(), ({ view: { webContents: wc } }) => new Promise(resolve => {
+      if (wc.isDestroyed()) return resolve()
+      wc.once('destroyed', resolve)
+      wc.on('will-prevent-unload', event => event.preventDefault())
+      wc.close({ waitForBeforeUnload: true })
+    }))).then(finish)
   })
   app.on('activate', showWindow)
   app.on('second-instance', showWindow)
