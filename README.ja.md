@@ -30,7 +30,7 @@ brew trust --cask yshrkume/multichat/multichat
 brew install --cask yshrkume/multichat/multichat
 ```
 
-公式の一覧にない cask なので、Homebrew は信頼するかを確かめる。先に [cask の中身](Casks/multichat.rb)を読む。アプリケーションフォルダに Multichat があれば、終了してゴミ箱に移してから入れる。ログインは残る。
+公式の一覧にない cask なので、Homebrew は信頼するかを確かめる。先に [cask の中身](Casks/multichat.rb)を読む。アプリケーションフォルダに Multichat があれば、終了してゴミ箱に移してから入れる。ログインは残る。初めて開くときは、インターネットから入れたアプリを開くかを macOS が確かめる。
 
 Homebrew を使わないなら、[最新のリリース](https://github.com/yshrkume/multichat/releases/latest)から ZIP を取り、開いてアプリケーションフォルダに移す。アプリは署名と Apple の公証を受けている。
 

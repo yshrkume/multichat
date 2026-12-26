@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -51,6 +52,27 @@ class ReleaseInputs(unittest.TestCase):
                     with patch("sys.stdout", new_callable=io.StringIO) as output:
                         run.check_update()
                     self.assertIn(version, output.getvalue())
+
+
+class Publish(unittest.TestCase):
+    def test_rejects_an_app_built_from_other_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, app = Path(tmp) / "app", Path(tmp) / "Multichat.app"
+            (source / "sub").mkdir(parents=True)
+            (app / "Contents/Resources").mkdir(parents=True)
+            (source / "package.json").write_text('{"name": "m", "version": "1.0.0", "main": "sub/main.js", "private": true}')
+            (source / "sub/main.js").write_text("one")
+            package = b'{"name": "m", "version": "1.0.0", "main": "sub/main.js"}'
+            header = json.dumps({"files": {
+                "package.json": {"offset": "0", "size": len(package)},
+                "sub": {"files": {"main.js": {"offset": str(len(package)), "size": 3}}},
+            }}).encode()
+            prefix = struct.pack("<4I", 4, len(header) + 8, len(header) + 4, len(header))
+            (app / "Contents/Resources/app.asar").write_bytes(prefix + header + package + b"one")
+            run.check_source(app, source)
+            (source / "sub/main.js").write_text("two")
+            with self.assertRaisesRegex(SystemExit, "作り直して"):
+                run.check_source(app, source)
 
 
 class Cask(unittest.TestCase):

@@ -62,12 +62,15 @@ jobs:
     needs: linux
     if: needs.linux.outputs.cask == 'true'
     runs-on: xcode-27
-    timeout-minutes: 10
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        check: [audit, install]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/check-cask
+      - run: scripts/check-cask ${{ matrix.check }}
 
   # The one check branch protection requires, so renaming a job never breaks protection.
   ci:

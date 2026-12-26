@@ -34,7 +34,7 @@ brew trust --cask yshrkume/multichat/multichat
 brew install --cask yshrkume/multichat/multichat
 ```
 
-Homebrew asks you to trust a cask from outside its own list, so read [the cask](Casks/multichat.rb) first. If Multichat is already in Applications, quit it and move it to Trash before you install. Your sign-ins stay.
+Homebrew asks you to trust a cask from outside its own list, so read [the cask](Casks/multichat.rb) first. If Multichat is already in Applications, quit it and move it to Trash before you install. Your sign-ins stay. The first time you open Multichat, macOS asks whether to open an app from the Internet.
 
 Without Homebrew, download the ZIP from the [latest release](https://github.com/yshrkume/multichat/releases/latest), open it and move Multichat to Applications. The app is signed and notarized by Apple.
 

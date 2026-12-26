@@ -52,7 +52,7 @@ release/run publish --dry-run
 release/run publish
 ```
 
-`publish` はアプリのコードが origin/main と同じことを確かめる。公証済みのアプリを ZIP にし、`unzip` で展開したものの署名と公証を検査する。続けて origin/main に `v<版>` のタグを付けて GitHub Releases に出し、[cask](../Casks/multichat.rb) の版と SHA-256 を書き換える。`--dry-run` は ZIP の検査までで止まる。
+`publish` は、ビルドしたアプリの中身とアプリのコードが origin/main と同じことを確かめる。公証済みのアプリを ZIP にし、`unzip` で展開したものの署名と公証を検査する。続けて origin/main に `v<版>` のタグを付けて GitHub Releases に出し、[cask](../Casks/multichat.rb) の版と SHA-256 を書き換える。途中で止まったら、もう一度実行すると続きから進む。`--dry-run` は ZIP の検査までで止まる。
 
 最後に cask の変更を PR で main に入れる。cask が変わる PR では、CI が macOS 27 の新しい環境で `scripts/check-cask` を動かし、Homebrew でのインストール、起動、入れ直し、削除を試す。リリースの説明は GitHub で直す。
 
