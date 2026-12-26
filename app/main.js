@@ -11,8 +11,10 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'multichat', privileges: { standard: true, secure: true } }
 ])
 // 普段はアイコンだけの列にし、検索と入力の間だけ引き出しを開く。
-const RAIL = 52
-const DRAWER = 216
+const RAIL = 76
+const DRAWER = 232
+// ページの右と上下に空ける幅。列と合わせて 160 を超えると、Discord が開発者ツールと誤認してログインを消す。
+const INSET = 8
 const dir = app.getPath('userData')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 app.commandLine.appendSwitch('disable-gpu-rasterization')
@@ -55,7 +57,15 @@ function layout() {
   const [width, height] = win.getContentSize()
   // 引き出しを開いてもページの幅は変えず、横にずらすだけにする。
   const x = drawer ? DRAWER : RAIL
-  for (const { view } of views.values()) view.setBounds({ x, y: 0, width: width - RAIL, height })
+  for (const { view } of views.values()) view.setBounds({ x, y: INSET, width: width - RAIL - INSET, height: height - INSET * 2 })
+}
+
+// 角丸は位置が変わるまで画面に出ないので、1px ずらして戻す。
+function round(view, radius) {
+  const bounds = view.getBounds()
+  view.setBorderRadius(radius)
+  view.setBounds({ ...bounds, y: bounds.y + 1 })
+  view.setBounds(bounds)
 }
 
 function showWindow() {
@@ -70,8 +80,11 @@ function select(id) {
   state.active = id
   win.contentView.addChildView(service.view)
   service.view.setVisible(true)
+  // 角丸のまま表示すると、切り替えが約 7ms 遅れる。表示してから付ける。
+  setTimeout(() => { if (state.active === id) round(service.view, 8) }, 100)
   if (previous !== service) {
     previous.view.setVisible(false)
+    round(previous.view, 0)
     changed()
   }
   showWindow()
@@ -399,6 +412,7 @@ function start() {
   win = new BrowserWindow({
     show: false, width: bounds?.width ?? 1320, height: bounds?.height ?? 840,
     ...(visible && { x: bounds.x, y: bounds.y }), minWidth: 820, minHeight: 500,
+    titleBarStyle: 'hidden', trafficLightPosition: { x: 9, y: 14 },
     webPreferences: { preload: path.join(__dirname, 'sidebar-preload.js'), sandbox: true, contextIsolation: true }
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

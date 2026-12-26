@@ -13,7 +13,7 @@
 
 <p align="center"><a href="#install">Install</a> · <a href="#run-from-source">Run from source</a> · <a href="docs/release.md">Build and sign (Japanese)</a> · <a href="README.ja.md">日本語</a></p>
 
-<p align="center"><img src=".github/assets/sidebar.png" width="534" alt="The icon column, and the search drawer in light and dark mode"></p>
+<p align="center"><img src=".github/assets/sidebar.png" width="588" alt="The icon column, and the search drawer in light and dark mode"></p>
 
 Multichat is an unofficial app. Slack, Google, Chatwork, Discord and Meta do not make or endorse it. Its interface is in Japanese.
 

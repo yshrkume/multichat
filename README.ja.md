@@ -9,7 +9,7 @@
 
 <p align="center"><a href="#ソースから動かす">ソースから動かす</a> · <a href="docs/release.md">ビルドと署名</a> · <a href="README.md">English</a></p>
 
-<p align="center"><img src=".github/assets/sidebar.png" width="534" alt="アイコンの列と、検索の引き出し（ライトとダーク）"></p>
+<p align="center"><img src=".github/assets/sidebar.png" width="588" alt="アイコンの列と、検索の引き出し（ライトとダーク）"></p>
 
 非公式のアプリ。Slack、Google、Chatwork、Discord、Meta とは関係がない。
 
