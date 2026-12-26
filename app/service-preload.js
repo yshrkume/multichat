@@ -5,8 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron')
 const argument = name => process.argv.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
 const kind = argument('--service-kind')
 const id = argument('--service-id')
-let muted = ipcRenderer.sendSync('is-muted') === true
-ipcRenderer.on('mute', (_event, value) => { muted = value === true })
+let muteSetting = ipcRenderer.sendSync('is-muted')
+ipcRenderer.on('mute', (_event, value) => { muteSetting = value })
 
 // 数のない印や「99+」を件数に置き換えない。読めないときは画面にその旨を出す。
 function count(text) {
@@ -244,7 +244,7 @@ function check() {
     func: install,
     args: [
       id,
-      () => muted,
+      () => muteSetting === true || muteSetting > Date.now(),
       data => { if (atHome()) ipcRenderer.send('notification', data) },
       () => { if (atHome()) ipcRenderer.send('notification-click') },
       n => {

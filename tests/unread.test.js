@@ -267,6 +267,15 @@ test('ミュート中は通常通知と永続通知を止め、解除後は未�
   assert.deepEqual(p.sent.map(([name]) => name), ['unread', 'notification'])
 })
 
+test('停止期限を過ぎたら解除 IPC が遅れても通知を受け取る', () => {
+  const p = page('discord', discord, 'Discord', { muted: Date.now() + 60000 })
+  new p.world.Notification('before')
+  assert.equal(p.Notification.created, 0)
+  p.events.mute({}, Date.now() - 1)
+  new p.world.Notification('after')
+  assert.equal(p.Notification.created, 1)
+})
+
 test('オンライン復帰は本体の実イベントだけを報告する', () => {
   const p = page('discord', discord, 'Discord')
   p.events.online({ isTrusted: false })

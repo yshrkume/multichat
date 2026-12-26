@@ -99,9 +99,14 @@ function muted(item) {
   return !!item.muted || state.pauseUntil > Date.now()
 }
 
+// ページも期限を参照し、スリープ復帰時に IPC が遅れても通知を再開する。
+function muteSetting(item) {
+  return item.muted || state.pauseUntil || false
+}
+
 function syncMute(item) {
   const wc = views.get(item.id).view.webContents
-  if (!wc.isDestroyed() && !wc.isCrashed()) wc.send('mute', muted(item))
+  if (!wc.isDestroyed() && !wc.isCrashed()) wc.send('mute', muteSetting(item))
 }
 
 function scheduleResume() {
@@ -237,7 +242,7 @@ function openService(item) {
   win.contentView.addChildView(view)
   const wc = view.webContents
   wireLinks(service, wc)
-  wc.ipc.on('is-muted', event => { event.returnValue = muted(item) })
+  wc.ipc.on('is-muted', event => { event.returnValue = muteSetting(item) })
   wc.on('unresponsive', () => {
     service.status = '応答なし'
     publish()
