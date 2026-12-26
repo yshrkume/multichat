@@ -183,12 +183,24 @@ let warned = false
 let disconnected = false
 let recoveryUntil = 0
 let checkConnection
+function hasDraft(field) {
+  if (!edited.has(field)) return false
+  if (!field.isContentEditable) return field.textLength > 0
+  if (field.querySelector('img, video, [data-mention-id]')) return true
+  const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const node = walker.currentNode
+    if (node.parentElement.closest('[aria-hidden=true], [data-slate-placeholder], [data-lexical-placeholder]')) continue
+    if (/[^\s\u200b\u2060]/u.test(node.data)) return true
+  }
+  return false
+}
+
 function verifyConnection(delay = 20000) {
   clearTimeout(checkConnection)
   checkConnection = setTimeout(() => {
     if (!disconnected || !atHome() || !navigator.onLine) return
-    const draft = Array.from(document.querySelectorAll('textarea, [contenteditable]')).some(field =>
-      edited.has(field) && (field.isContentEditable ? field.textContent.trim() || field.querySelector('img,video,[contenteditable=false]') : field.textLength > 0))
+    const draft = Array.from(document.querySelectorAll('textarea, [contenteditable]')).some(hasDraft)
     warned = true
     if (draft || hooks?.capturing()) ipcRenderer.send('disconnected', true)
     else ipcRenderer.send('disconnected')

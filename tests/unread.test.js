@@ -53,7 +53,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   const file = worker ? 'sw-preload.js' : 'service-preload.js'
   vm.runInNewContext(readFileSync(join(__dirname, '..', 'app', file), 'utf8'), {
     require: () => electron, process: { argv: ['--service-kind=' + kind, '--service-id=' + id] },
-    navigator: { onLine: true },
+    navigator: { onLine: true }, NodeFilter: { SHOW_TEXT: 4 },
     setTimeout(fn) { events.timeout = fn; return fn },
     clearTimeout(fn) { if (events.timeout === fn) delete events.timeout },
     self: world, top: world.top, location, window: { addEventListener: on }, document, performance,
@@ -281,6 +281,10 @@ test('空の編集欄は復帰を妨げず、無音の通話と画面共有は�
     const p = page('discord', discord, 'Discord')
     const field = { isContentEditable: true, textContent: '', querySelector: () => null }
     p.document.querySelectorAll = () => [field]
+    p.document.createTreeWalker = () => ({
+      currentNode: { data: '\u200b', parentElement: { closest: () => null } },
+      nextNode() { return !this.visited && (this.visited = true) }
+    })
     p.events.input({ isTrusted: true, target: field })
     const media = new p.world.MediaDevices()
     const track = { readyState: 'live' }

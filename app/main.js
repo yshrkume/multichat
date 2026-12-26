@@ -241,6 +241,7 @@ function openService(item) {
   const paused = '接続切れ・再読み込みを保留'
   wc.ipc.on('disconnected', (event, draft) => {
     if (event.senderFrame !== wc.mainFrame || wc.mainFrame.origin !== origin) return
+    if (wc.isLoadingMainFrame() || service.retry) return
     if (!draft && !wc.isCurrentlyAudible() && !wc.isBeingCaptured()) return reload(service)
     if (service.status !== paused) {
       service.status = paused
