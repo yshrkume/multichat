@@ -1,7 +1,7 @@
 'use strict'
 
 // Only packaged in a temporary verification build. Never load an account or contact a service.
-const { app, BrowserWindow, webContents, shell, powerMonitor, Menu, nativeTheme } = require('electron')
+const { app, BrowserWindow, webContents, shell, powerMonitor, session, Menu, nativeTheme } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -14,13 +14,23 @@ app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 const external = []
 shell.openExternal = async url => { external.push(url) }
-app.on('session-created', session => {
-  session.protocol.handle('https', request => {
-    const site = new URL(request.url).hostname
+const html = (body, headers) => new Response('<!doctype html><meta charset=utf-8>' + body, { headers: { 'Content-Type': 'text/html', ...headers } })
+app.on('session-created', created => {
+  created.protocol.handle('https', request => {
+    const url = new URL(request.url)
+    const site = url.hostname
+    if (url.pathname === '/worker.js') {
+      return new Response('self.oninstall = () => skipWaiting()', { headers: { 'Content-Type': 'text/javascript' } })
+    }
+    // 本物と同じ COOP。別プロセスへ移るときに、動いている Worker のプロセスが使われる。
+    if (site === 'test-two.slack.com') {
+      return html('<script>location.replace("https://app.slack.com/client/T2")</script>', { 'Cross-Origin-Opener-Policy': 'same-origin' })
+    }
+    if (site === 'app.slack.com') {
+      return html('<title>general (Channel) - Team - Slack</title><script>window.worker = navigator.serviceWorker.register("/worker.js")</script>')
+    }
     const title = site === 'mail.google.com' ? 'Inbox (13) - Gmail' : '(7) Discord'
-    return new Response('<!doctype html><meta charset=utf-8><title>' + title +
-      '</title><h1>' + site + '</h1><a href="https://example.org/away">外部リンク</a>',
-      { headers: { 'Content-Type': 'text/html' } })
+    return html('<title>' + title + '</title><h1>' + site + '</h1><a href="https://example.org/away">外部リンク</a>')
   })
 })
 
@@ -29,6 +39,13 @@ setTimeout(() => { console.error('Journey timed out'); app.exit(1) }, 150000)
 // OS のメニューは操作できないので、開いた内容を受け取って項目を選ぶ。
 let popup
 Menu.prototype.popup = function () { popup = this }
+// 実際の Slack では Service Worker のプロセスが先に動き、画面がそこへ載る。同じ順序を作る。
+if (pass === 'restore') {
+  const slack = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json'))).at(-1)
+  const ready = app.whenReady().then(() =>
+    session.fromPartition('persist:' + slack).serviceWorkers.startWorkerForScope('https://app.slack.com/'))
+  app.whenReady = () => ready
+}
 require('./main')
 
 async function until(name, test, timeout = 12000) {
@@ -77,6 +94,10 @@ async function run() {
     const order = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))
     assert.deepEqual(await ids(), order)
     assert.equal(await selected(), order[4])
+    await until('Slack count in a worker process', () => js('document.querySelector("li:last-child .service").title.endsWith("未読0件")'))
+    await services().find(w => w.getURL().endsWith('/client/T2')).executeJavaScript('navigator.setAppBadge(5)')
+    await until('Slack page hooks', () => js('document.querySelector("li:last-child .badge").innerText === "5"'))
+    console.log('PASS Slack reports through a renderer its worker started')
     console.log('PASS restored order, selection and isolated accounts')
     return
   }
@@ -91,14 +112,14 @@ async function run() {
   await until('Discord sign-out', () => js('document.querySelector("[data-id=discord] .badge").hidden'))
   console.log('PASS Discord title replacement and logout')
   const slack = services().find(w => w.getURL() === 'https://slack.com/signin')
-  // ページ内から件数を通知できないときでも、クライアントのタイトルで補える。
-  slack.ipc.removeAllListeners('unread')
   await slack.loadURL('https://app.slack.com/client/T1')
+  const slackTitle = () => js('document.querySelector("[data-id=slack] .service").title')
+  await until('Slack zero', async () => (await slackTitle()).endsWith('未読0件'))
   await slack.executeJavaScript('document.title = "general (Channel) - Team - 12 new items - Slack"')
-  await until('Slack title fallback', () => js('document.querySelector("[data-id=slack] .badge").innerText === "12"'))
+  await until('Slack count', () => js('document.querySelector("[data-id=slack] .badge").innerText === "12"'))
   await slack.executeJavaScript('history.pushState({}, "", "/signin")')
   await until('Slack title cleared', () => js('document.querySelector("[data-id=slack] .badge").hidden'))
-  console.log('PASS Slack count without page IPC, cleared on same-origin sign-out')
+  console.log('PASS Slack zero and count, cleared on same-origin sign-out')
   await click('[data-id=gmail] .service')
   await until('select Gmail', async () => await selected() === 'gmail')
   await until('Gmail unread', () => js('document.querySelector("[data-id=gmail] .badge").innerText === "13"'))
@@ -184,6 +205,7 @@ async function run() {
   await js('document.querySelector("#name").value = "Gmail 10"')
   await click('#save')
   await until('ambiguous alias', () => js('document.querySelector("li:nth-child(5) .service").title.includes("Gmail 10")'))
+  await drawer(false)
   command('サービスを検索')
   await until('alias search', () => js('document.activeElement.id === "search"'))
   await sidebar.insertText('Ｇｍａｉｌ　１')
@@ -203,6 +225,9 @@ async function run() {
   await js('kindField.value="slack"; kindField.dispatchEvent(new Event("change")); document.querySelector("#workspace").value="test-two"')
   await click('#addition [type=submit]')
   await until('add Slack', async () => (await ids()).length === 7 && services().length === 7)
+  const secondSlack = services().find(w => w !== slack && w.getURL().includes('slack.com'))
+  await until('Slack client', () => secondSlack.getURL().endsWith('/client/T2') && !secondSlack.isLoading())
+  await secondSlack.executeJavaScript('worker.then(() => navigator.serviceWorker.ready).then(() => true)')
   const capture = async (name, width) => {
     await delay(220)
     const image = await sidebar.capturePage({ x: 0, y: 0, width, height: 600 })
