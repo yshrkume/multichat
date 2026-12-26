@@ -71,7 +71,13 @@ async function drive() {
   while (pages.size !== state.items.length) await delay(50)
   const pids = state.items.map((_, index) => pages.get(index).getOSProcessId())
   assert.equal(new Set(pids).size, state.items.length)
-  BrowserWindow.getAllWindows()[0].show()
+  // Only the isolated verification window, before the first measured switch.
+  const win = BrowserWindow.getAllWindows()[0]
+  win.show()
+  app.focus({ steal: true })
+  win.moveTop()
+  win.focus()
+  await delay(250)
   reply({ pids, timerOverride: app.commandLine.hasSwitch('disable-background-timer-throttling') })
   for await (const line of readline.createInterface({ input: process.stdin })) {
     const { index, color } = JSON.parse(line)
