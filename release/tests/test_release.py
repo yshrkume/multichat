@@ -165,3 +165,24 @@ class Install(unittest.TestCase):
         self.assertIn(str(saved), error.getvalue())
         self.assertEqual(self.version(saved), "2")
         self.assertEqual(self.version(self.backup), "1")
+
+    def test_interruption_right_after_swap_keeps_old_app(self):
+        rename = run.rename
+
+        def interrupt(*args):
+            rename(*args)
+            raise KeyboardInterrupt()
+
+        with patch.object(run, "rename", interrupt), self.assertRaises(KeyboardInterrupt):
+            run.install(False, False)
+        saved, = self.backup.parent.glob("*/Multichat.app")
+        self.assertEqual(self.version(saved), "2")
+
+    def test_source_changed_during_latest_lookup(self):
+        def change():
+            (self.app / "version").write_text("0")
+            return "3"
+
+        with patch.object(run, "latest", change), self.assertRaisesRegex(SystemExit, "エンジン"):
+            run.install(False, False)
+        self.expect("2", "1")

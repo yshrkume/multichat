@@ -229,10 +229,13 @@ def replace_app(rollback, dry):
     try:
         if not rollback:
             command("ditto", APP, staged)
-            check(staged, notarized=True)
+            if check(staged, notarized=True) != version:
+                sys.exit("コピーしたアプリのエンジンが確認済みの版と異なります")
             if signature(staged) != (new_team, new_hash):
                 sys.exit("コピー中にアプリの署名が変わりました")
             require_stopped()
+        # 交換の直後に割り込みが届いても、旧版を含む可能性のある場所は残す。
+        keep_stage = existing
         rename(staged, INSTALLED, existing)
         try:
             check(INSTALLED, notarized=True)
@@ -240,6 +243,7 @@ def replace_app(rollback, dry):
                 sys.exit("配置後の署名が一致しません")
             if existing and not rollback:
                 rename(staged, BACKUP, BACKUP.exists())
+            keep_stage = False
         except BaseException:
             # 交換を戻せなければ staged にある旧版を消さない。
             keep_stage = True

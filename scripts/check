@@ -61,6 +61,7 @@ def swift_checks():
 
 
 def tests():
+    run("npm", "--prefix", "release", "ls", "--package-lock-only", "--offline", "--all", "--ignore-scripts", "--silent")
     run("python3", "-m", "unittest", "discover", "-s", "bench/targets/tests")
     run("python3", "-m", "unittest", "discover", "-s", "release/tests")
     run("node", "--test", "tests/*.test.js")
