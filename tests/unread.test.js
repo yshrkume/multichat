@@ -26,7 +26,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   class Navigator { setAppBadge() {} clearAppBadge() {} }
   const document = {
     title, head: {}, body: {}, documentElement: { scrollWidth: 640, scrollHeight: 900 },
-    querySelector: () => null,
+    querySelector: () => null, querySelectorAll: () => [],
     elementFromPoint: () => layout.push('layout')
   }
   class WebSocket {
@@ -255,4 +255,19 @@ test('異常切断後に自力で再接続したページは読み直さない',
   p.events.online({ isTrusted: true })
   p.events.timeout()
   assert.deepEqual(p.sent, [['unread', 0], ['online'], ['disconnected']])
+})
+
+test('編集した欄が残るときは再読み込みを保留し、再接続を知らせる', () => {
+  const p = page('discord', discord, 'Discord')
+  const field = { textLength: 5, get value() { throw Error('本文を参照した') } }
+  p.document.querySelectorAll = () => [field]
+  p.events.input({ isTrusted: true, target: field })
+  const first = new p.world.WebSocket()
+  first.open({ isTrusted: true })
+  first.close({ isTrusted: true, wasClean: false })
+  p.events.resume()
+  p.events.timeout()
+  assert.deepEqual(p.sent.at(-1), ['disconnected', true])
+  new p.world.WebSocket().open({ isTrusted: true })
+  assert.deepEqual(p.sent.at(-1), ['reconnected'])
 })

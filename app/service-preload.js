@@ -159,13 +159,21 @@ function report(n) {
   ipcRenderer.send('unread', value)
 }
 
+// 入力の本文やキーを保存せず、実際に編集された要素だけを追う。
+const edited = new WeakSet()
+let warned = false
 let disconnected = false
 let recoveryUntil = 0
 let checkConnection
 function verifyConnection() {
   clearTimeout(checkConnection)
   checkConnection = setTimeout(() => {
-    if (disconnected && atHome() && navigator.onLine) ipcRenderer.send('disconnected')
+    if (!disconnected || !atHome() || !navigator.onLine) return
+    const draft = Array.from(document.querySelectorAll('textarea, [contenteditable]')).some(field =>
+      edited.has(field) && (field.isContentEditable ? !field.matches(':empty') : field.textLength > 0))
+    warned = true
+    if (draft) ipcRenderer.send('disconnected', true)
+    else ipcRenderer.send('disconnected')
   }, 20000)
 }
 
@@ -207,8 +215,11 @@ function check() {
       connected => {
         if (self !== top || !atHome()) return
         disconnected = !connected
-        if (connected) clearTimeout(checkConnection)
-        else if (Date.now() < recoveryUntil) verifyConnection()
+        if (connected) {
+          clearTimeout(checkConnection)
+          if (warned) ipcRenderer.send('reconnected')
+          warned = false
+        } else if (Date.now() < recoveryUntil) verifyConnection()
       }
     ]
   })
@@ -219,6 +230,9 @@ if (self.origin === origin) {
   check()
   // Discord などはページを読み直さずにログイン・ログアウトする。
   if (self === top) {
+    window.addEventListener('input', event => {
+      if (event.isTrusted && atHome()) edited.add(event.target)
+    }, true)
     navigation.addEventListener('currententrychange', check)
     window.addEventListener('DOMContentLoaded', () => {
       if (!document.head) return

@@ -238,8 +238,17 @@ function openService(item) {
   wc.ipc.on('online', event => {
     if (event.senderFrame === wc.mainFrame && service.retry) reload(service)
   })
-  wc.ipc.on('disconnected', event => {
-    if (event.senderFrame === wc.mainFrame && wc.mainFrame.origin === origin) reload(service)
+  const paused = '接続切れ・再読み込みを保留'
+  wc.ipc.on('disconnected', (event, draft) => {
+    if (event.senderFrame !== wc.mainFrame || wc.mainFrame.origin !== origin) return
+    if (!draft && !wc.isCurrentlyAudible() && !wc.isBeingCaptured()) return reload(service)
+    service.status = paused
+    publish()
+  })
+  wc.ipc.on('reconnected', event => {
+    if (event.senderFrame !== wc.mainFrame || wc.mainFrame.origin !== origin || service.status !== paused) return
+    service.status = ''
+    publish()
   })
   wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
     if (isMainFrame && code !== -3) retry(service)
