@@ -60,6 +60,15 @@ async function run() {
     console.log('PASS restored order, selection and isolated accounts')
     return
   }
+  const slack = services().find(w => w.getURL() === 'https://slack.com/signin')
+  // ページ内から件数を通知できないときでも、クライアントのタイトルで補える。
+  slack.ipc.removeAllListeners('unread')
+  await slack.loadURL('https://app.slack.com/client/T1')
+  await slack.executeJavaScript('document.title = "general (Channel) - Team - 12 new items - Slack"')
+  await until('Slack title fallback', () => js('document.querySelector("[data-id=slack] .badge").innerText === "12"'))
+  await slack.executeJavaScript('history.pushState({}, "", "/signin")')
+  await until('Slack title cleared', () => js('document.querySelector("[data-id=slack] .badge").hidden'))
+  console.log('PASS Slack count without page IPC, cleared on same-origin sign-out')
   await click('[data-id=gmail] .service')
   await until('select Gmail', async () => await selected() === 'gmail')
   await until('Gmail unread', () => js('document.querySelector("[data-id=gmail] .badge").innerText === "13"'))
