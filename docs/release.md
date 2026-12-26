@@ -2,6 +2,19 @@
 
 macOS 27 の Apple Silicon、Node.js 26 と npm、Python 3、Xcode のコマンドラインツール、キーチェーンの Developer ID Application 証明書を使う。リポジトリのルートから実行する。`release/run` は自分で `scripts/machine-lock build --` を取る。同じ作業ツリーで配布コマンドを重ねない。各コマンドの `--dry-run` は変更、署名、公証送信を行わない。
 
+## 更新と脆弱性を検出する
+
+GitHub Actions の [Release audit](../.github/workflows/release-audit.yml) は毎日 8 時 17 分（日本時間）に実行を予約している。Actions から手動でも実行できる。手元で同じ結果を確認するには次の二つを実行する。
+
+```sh
+release/run check-update
+(cd release && ../scripts/machine-lock build -- npm audit --package-lock-only --include=dev --ignore-scripts --audit-level=low)
+```
+
+`check-update` は Electron の最新安定版と固定版の差、同じ版の arm64 用 SHA-256 の不一致、取得失敗をエラーにする。版が違えば下の手順で更新する。照合できない場合は配布元と通信状況を調べる。npm の監査は配布ツールの間接依存も含む。指摘があれば修正版を確認し、依存とロックファイルを更新して再監査する。どちらもファイルを自動更新しない。
+
+必須チェック `ci` と手元の `scripts/check` では外部への照会を行わない。固定値と依存の整合性を確認し、一時フォルダ内の模擬アプリで交換と復旧を試す。署名、公証、画面操作は別途確認する。
+
 ## Electron を更新して検証する
 
 ```sh
@@ -39,6 +52,8 @@ release/run install --dry-run
 release/run install
 ```
 
-署名と公証を確認してから `/Applications/Multichat.app` に配置する。既存のアプリと署名チームが違えば中止する。更新は同一ボリューム上で交換し、配置後の検査に失敗したら元に戻す。成功時は直前の版を `/Applications/.Multichat-rollback/Multichat.app` に残す。同じ署名の再インストールでは退避版を上書きしない。
+インストール時にも npm に最新安定版を照会する。署名と公証を確認してから `/Applications/Multichat.app` に配置する。既存のアプリと署名チームが違う場合や、既存のアプリが公証の検査に通らない場合は中止する。退避フォルダはインストールしたユーザー専用（権限 700）で、交換中はほかの作業ツリーからのインストールと復旧を受け付けない。
 
-起動後に問題があれば終了して `release/run rollback` で退避版と交換する。初回のインストールには退避版がない。復旧するのはアプリ本体だけで、ユーザーデータは読み書きしない。新しいエンジンが変更したデータ形式までは戻せない。
+同一ボリューム上で交換し、配置後の検査に失敗したら元に戻す。元に戻す操作も失敗した場合は、表示された場所の旧版を消さずに配置先と両方の署名を確認する。通常の更新に成功すると直前の版が `/Applications/.Multichat-rollback/Multichat.app` に残る。同じ署名の再インストールでは退避版を上書きしない。
+
+起動後に問題があれば終了して `release/run rollback --dry-run` で確認し、`release/run rollback` で退避版と交換する。復旧時は npm に照会しない。初回のインストールには退避版がない。復旧するのはアプリ本体だけで、ユーザーデータは読み書きしない。新しいエンジンが変更したデータ形式までは戻せない。
