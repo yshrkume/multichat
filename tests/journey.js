@@ -65,6 +65,16 @@ async function run() {
     console.log('PASS restored order, selection and isolated accounts')
     return
   }
+  const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))
+  await discord.loadURL('https://discord.com/channels/@me')
+  const discordBadge = () => js('document.querySelector("[data-id=discord] .badge").innerText')
+  await until('Discord initial count', async () => await discordBadge() === '7')
+  await discord.executeJavaScript('document.head.replaceWith(document.createElement("head"))')
+  await discord.executeJavaScript('document.title = "(23) Discord"')
+  await until('Discord replacement head', async () => await discordBadge() === '23')
+  await discord.executeJavaScript('history.pushState({}, "", "/login")')
+  await until('Discord sign-out', () => js('document.querySelector("[data-id=discord] .badge").hidden'))
+  console.log('PASS Discord title replacement and logout')
   const slack = services().find(w => w.getURL() === 'https://slack.com/signin')
   // ページ内から件数を通知できないときでも、クライアントのタイトルで補える。
   slack.ipc.removeAllListeners('unread')
@@ -192,6 +202,18 @@ async function run() {
   assert.ok(paused())
   assert.equal(await gmail.executeJavaScript('Notification.permission'), 'denied')
   command('通知を再開')
+  assert.equal(await gmail.executeJavaScript('Notification.permission'), 'granted')
+  assert.equal(await second.executeJavaScript('Notification.permission'), 'denied')
+  command('15分すべての通知を停止')
+  // Advance only the verification process clock, never the Mac's system time.
+  const now = Date.now
+  try {
+    Date.now = () => now() + 16 * 60000
+    powerMonitor.emit('resume')
+    assert.ok(!paused())
+  } finally {
+    Date.now = now
+  }
   assert.equal(await gmail.executeJavaScript('Notification.permission'), 'granted')
   assert.equal(await second.executeJavaScript('Notification.permission'), 'denied')
   command('1時間すべての通知を停止')
