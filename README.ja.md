@@ -37,7 +37,7 @@ brew install --cask yshrkume/multichat/multichat
 
 Homebrew を使わないなら、[最新のリリース](https://github.com/yshrkume/multichat/releases/latest)から ZIP を取り、開いてアプリケーションフォルダに移す。アプリは署名と Apple の公証を受けている。
 
-自動では更新しない。更新は `brew update && brew upgrade --cask yshrkume/multichat/multichat`。Multichat が終了するので、終わったら開き直す。
+自動では更新しない。更新は `brew update && brew upgrade --cask yshrkume/multichat/multichat`。開いている Multichat は Homebrew が終了し、新しい版で開き直す。
 
 消すときは `brew uninstall --cask yshrkume/multichat/multichat`。`--zap` を付けると、ログインと設定も消える。
 
