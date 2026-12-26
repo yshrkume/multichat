@@ -2,6 +2,11 @@
 set -eu
 cd "$(dirname "$0")/../.."
 umask 077
+rounds=${2:-5}
+case "$rounds" in
+  1|5) ;;
+  *) echo 'usage: bench/paired/run [revision] [1|5]' >&2; exit 2 ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 profiles=$(mktemp -d "$HOME/multichat-lab/paired.XXXXXXXX")
@@ -9,7 +14,7 @@ trap 'rm -rf "$tmp" "$profiles"' EXIT
 mkdir -p evidence/raw/paired
 out=$(mktemp -d "$PWD/evidence/raw/paired/run.XXXXXXXX")
 echo "$out"
-rev=$(git rev-parse --verify "${1:-9ede239}^{commit}")
+rev=$(git rev-parse --verify "${1:-HEAD}^{commit}")
 echo "$rev" >"$out/revision"
 git archive -o "$tmp/source.tar" "$rev" app tests release
 tar -xf "$tmp/source.tar" -C "$tmp"
@@ -27,13 +32,17 @@ signal.signal(signal.SIGALRM, lambda *_: sys.exit("measurement timeout"))
 signal.alarm(540)
 sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name="__main__")
-' "$tmp/bench/bench" run "$tmp/$1.json" --notifications 0 --out "$2" --switches "$3" --idle "$4"
+' "$tmp/bench/bench" run "$tmp/$1.json" --notifications 0 --out "$2" --switches "$3" --idle "$4" --round "$5"
 }
 for name in ferdium multichat; do
-  measure "$name" "$out/warmup" 1 0
+  measure "$name" "$out/warmup" 1 0 0
 done
-for name in ferdium multichat; do
-  measure "$name" "$out" 100 60
+round=0
+while [ "$round" -lt "$rounds" ]; do
+  for name in ferdium multichat; do
+    measure "$name" "$out" 100 60 "$round"
+  done
+  python3 bench/paired/validate.py "$out" "$round"
+  round=$((round + 1))
 done
-python3 bench/paired/validate.py "$out"
 "$tmp/bench/bench" report "$out" --against ferdium-7.2.3

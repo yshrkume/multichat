@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 
 folder = Path(sys.argv[1])
-records = [json.loads(line) for line in (folder / 'records.jsonl').read_text().splitlines()]
+number = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+records = [r for r in map(json.loads, (folder / 'records.jsonl').read_text().splitlines()) if r['round'] == number]
 for target in ('ferdium-7.2.3', 'multichat'):
     memory = [r for r in records if r['target'] == target and r.get('metric') == 'memory_mib']
     if len(memory) != 1 or memory[0].get('outside_tree') != []:
