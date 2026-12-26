@@ -52,15 +52,4 @@ function allowed(origin, permission, source) {
   return permissions.has(permission) && URL.parse(source)?.origin === origin
 }
 
-// Slack のクライアントでだけ、末尾の明示的な新着件数を補助情報として使う。
-function slackTitleCount(url, title) {
-  const page = URL.parse(url)
-  if (page?.origin !== services.slack.origin || !/^\/client(?:\/|$)/.test(page.pathname)) return null
-  const part = title.trim().replace(/ - Slack$/, '').split(' - ').at(-1)
-  const match = /^(\d+|\d{1,3}(?:,\d{3})+)\s*(?:(?:new|unread) messages?|new items?|件(?:の(?:新着|新しい|未読)(?:アイテム|メッセージ))?)$/i.exec(part)
-  if (!match) return null
-  const value = Number(match[1].replaceAll(',', ''))
-  return Number.isSafeInteger(value) ? value : null
-}
-
-module.exports = { slackTitleCount, services, workspaceName, startURL, navigation, allowed }
+module.exports = { services, workspaceName, startURL, navigation, allowed }

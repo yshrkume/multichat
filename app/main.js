@@ -3,7 +3,7 @@
 const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, powerMonitor, protocol, screen, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
-const { slackTitleCount, services, startURL, navigation, allowed } = require('./services')
+const { services, startURL, navigation, allowed } = require('./services')
 const { load, save, add, move, label, rename, tones, paint, toneOf } = require('./state')
 const notifications = require('./notifications')
 
@@ -44,8 +44,8 @@ function changed() {
 function publish() {
   if (quitting || win.isDestroyed()) return
   const items = state.items.map(item => {
-    const { unread, status, titleCount } = views.get(item.id)
-    return { id: item.id, kind: item.kind, number: item.number ?? 1, label: label(item), tone: toneOf(item), muted: !!item.muted, unread: unread ?? titleCount ?? null, status }
+    const { unread, status } = views.get(item.id)
+    return { id: item.id, kind: item.kind, number: item.number ?? 1, label: label(item), tone: toneOf(item), muted: !!item.muted, unread, status }
   })
   app.setBadgeCount(items.reduce((sum, item) => sum + (item.unread ?? 0), 0))
   if (sidebarReady) win.webContents.send('state', { items, active: state.active, drawer })
@@ -279,7 +279,6 @@ function openService(item) {
 
   const view = new WebContentsView({ webPreferences: {
     session: ses, preload: path.join(__dirname, 'service-preload.js'),
-    additionalArguments: [`--service-kind=${kind}`, `--service-id=${id}`],
     sandbox: true, contextIsolation: true, focusOnNavigation: false
   } })
   const service = { ...item, view, unread: null, status: '読み込み中', failures: 0 }
@@ -288,7 +287,7 @@ function openService(item) {
   win.contentView.addChildView(view)
   const wc = view.webContents
   wireLinks(service, wc)
-  wc.ipc.on('is-muted', event => { event.returnValue = muteSetting(item) })
+  wc.ipc.on('service', event => { event.returnValue = { kind, id, mute: muteSetting(item) } })
   wc.on('unresponsive', () => {
     service.status = '応答なし'
     publish()
@@ -337,21 +336,7 @@ function openService(item) {
     if (isMainFrame && code !== -3) retry(service)
   })
   wc.on('render-process-gone', () => retry(service))
-  if (kind === 'slack') {
-    function refreshTitle() {
-      const count = slackTitleCount(wc.getURL(), wc.getTitle())
-      if (service.titleCount === count) return
-      service.titleCount = count
-      if (service.unread === null) publish()
-    }
-    wc.on('page-title-updated', refreshTitle)
-    wc.on('did-finish-load', refreshTitle)
-    wc.on('did-navigate-in-page', (_event, _url, main) => {
-      if (main) refreshTitle()
-    })
-  }
   wc.on('did-navigate', () => {
-    service.titleCount = null
     service.unread = null
     publish()
   })
