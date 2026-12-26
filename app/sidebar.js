@@ -16,32 +16,7 @@ let afterExpand
 let query = ''
 
 const titles = new Map(Array.from(kind.options, option => [option.value, option.text]))
-// Only the default display names include the original account number.
-// Reserve those first, then keep each assignment across moves and renames.
-const numbers = new Map()
-function assignNumbers() {
-  const groups = Map.groupBy(items, item => item.kind)
-  for (const [kind, group] of groups) {
-    if (group.length < 2) continue
-    numbers.set(kind, 1)
-    const used = new Set(group.map(item => numbers.get(item.id)))
-    const prefix = titles.get(kind) + ' '
-    for (const { id, label } of group) {
-      if (numbers.has(id) || !label.startsWith(prefix)) continue
-      const n = Number(label.slice(prefix.length))
-      if (Number.isInteger(n) && n > 0 && n <= group.length && !used.has(n)) {
-        numbers.set(id, n)
-        used.add(n)
-      }
-    }
-    let next = 1
-    for (const { id } of group.sort((a, b) => a.id.localeCompare(b.id))) {
-      if (numbers.has(id)) continue
-      while (used.has(next)) next++
-      numbers.set(id, next++)
-    }
-  }
-}
+let multiple = new Set()
 
 function setText(element, value) {
   if (element.textContent !== value) element.textContent = value
@@ -55,7 +30,7 @@ function expanded(callback) {
 
 function configure(id) {
   const item = items.find(item => item.id === id)
-  const number = numbers.get(id)
+  const number = multiple.has(item.kind) ? item.number : null
   find('#settings-heading').textContent = titles.get(item.kind) + (number ? ' ' + number : '') + ' の設定'
   const name = find('#name')
   name.value = item.label
@@ -125,7 +100,7 @@ function render() {
     rows.delete(id)
     const [select, up, down, more] = row.children
     const [, name, bell, badge, shortcut, detail, account] = select.children
-    const number = numbers.get(id)
+    const number = multiple.has(item.kind) ? item.number : null
     const identity = number ? titles.get(kind) + ' ' + number : ''
     const description = identity && identity !== label ? label + '（' + identity + '）' : label
     account.hidden = !number
@@ -180,7 +155,10 @@ onState(state => {
   const moved = editing && items.some((item, index) => item.id !== state.items[index]?.id)
   const added = items.length !== state.items.length
   items = state.items
-  if (added) assignNumbers()
+  if (added) {
+    const groups = Map.groupBy(items, item => item.kind)
+    multiple = new Set([...groups].filter(([, group]) => group.length > 1).map(([kind]) => kind))
+  }
   active = state.active
   render()
   if (moved) list.querySelector(':focus')?.scrollIntoView({ block: 'nearest' })

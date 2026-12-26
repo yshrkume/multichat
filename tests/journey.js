@@ -53,8 +53,10 @@ async function run() {
   assert.equal(new Set(services().map(w => w.getOSProcessId())).size, count)
   const renamed = () => js('document.querySelector("li:nth-child(5) .service").title.includes("仕事用") && document.querySelector("li:nth-child(5) .service").title.includes("ミュート")')
   const command = label => Menu.getApplicationMenu().items.flatMap(i => i.submenu?.items || []).find(i => i.label === label).click()
+  const accountNumbers = () => js('Array.from(document.querySelectorAll(".account:not([hidden])"), n => n.textContent)')
   const paused = () => Menu.getApplicationMenu().items.some(i => i.label === '通知（停止中）')
   if (pass === 'restore') {
+    assert.deepEqual(await accountNumbers(), ['1', '1', '2', '2'])
     assert.ok(paused())
     command('通知を再開')
     assert.ok(!paused())
@@ -178,6 +180,7 @@ async function run() {
   }
   await click('#compact')
   await until('compact', () => win.contentView.children.every(view => view.getBounds().x === 64))
+  assert.deepEqual(await accountNumbers(), ['1', '1', '2', '2'])
   await capture('compact', 64)
   command('サービスを検索')
   await until('search focus', () => js('document.activeElement.id === "search"'))

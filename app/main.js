@@ -42,7 +42,7 @@ function publish() {
   if (quitting || win.isDestroyed()) return
   const items = state.items.map(item => {
     const { unread, status, titleCount } = views.get(item.id)
-    return { id: item.id, kind: item.kind, label: label(item), muted: !!item.muted, unread: unread ?? titleCount ?? null, status }
+    return { id: item.id, kind: item.kind, number: item.number ?? 1, label: label(item), muted: !!item.muted, unread: unread ?? titleCount ?? null, status }
   })
   app.setBadgeCount(items.reduce((sum, item) => sum + (item.unread ?? 0), 0))
   if (sidebarReady) win.webContents.send('state', { items, active: state.active, compact: state.compact })
