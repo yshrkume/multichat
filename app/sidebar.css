@@ -89,6 +89,19 @@ li:has([aria-current=true]) { background: var(--selected); font-weight: 600; }
 }
 [data-kind=chatwork] { background: #e94243; }
 [data-kind=discord] { background: #5865f2; }
+.account {
+  position: absolute;
+  left: 2px;
+  top: 24px;
+  padding: 0 3px;
+  min-width: 15px;
+  text-align: center;
+  border-radius: 5px;
+  background: var(--accent);
+  color: light-dark(white, #14243a);
+  font: 700 10px/15px system-ui;
+  font-variant-numeric: tabular-nums;
+}
 .label { grid-column: 2; margin-left: 9px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 svg.muted { grid-column: 3; width: 14px; height: 14px; margin-left: 3px; }
 .badge {
@@ -140,6 +153,7 @@ footer button { gap: 8px; min-height: 32px; }
   justify-items: center;
   padding: 3px 0 1px;
 }
+.compact .account { top: 16px; left: auto; right: -2px; }
 .compact .label { grid-column: 1; margin: 1px 0 0; max-width: 100%; font-size: 10px; }
 .compact .badge {
   position: absolute;
