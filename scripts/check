@@ -1,44 +1,80 @@
-#!/bin/sh
-# Every check CI runs. Run it before handing back a change.
-#
-#   usage: scripts/check
-set -eu
-cd "$(dirname "$0")/.."
-# A build during a measurement skews it, so wait for measurements to finish.
-[ -n "${MULTICHAT_LOCK:-}" ] || exec scripts/machine-lock build -- scripts/check "$@"
-WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT INT TERM
+#!/usr/bin/env python3
+"""Run all offline CI checks under one build lock."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
 
-git ls-files --cached --others --exclude-standard | while IFS= read -r f; do
-  if [ -f "$f" ] && [ ! -L "$f" ] && sed -n 1p "$f" | LC_ALL=C grep -Eq '^#!.*[/ ](ba)?sh$'; then
-    printf '%s\n' "$f"
-  fi
-done >"$WORK/shell"
-[ -s "$WORK/shell" ] || { echo "check: found no shell scripts" >&2; exit 1; }
-tr '\n' '\0' <"$WORK/shell" | xargs -0 shellcheck
-echo "ok shellcheck"
+os.chdir(Path(__file__).resolve().parents[1])
+if not os.environ.get("MULTICHAT_LOCK"):
+    os.execv("scripts/machine-lock", ["scripts/machine-lock", "build", "--", "scripts/check", *sys.argv[1:]])
 
-python3 -m unittest discover -s bench/targets/tests 2>"$WORK/targets-test" || { cat "$WORK/targets-test" >&2; exit 1; }
-echo "ok baseline targets: $(grep '^Ran' "$WORK/targets-test")"
 
-actionlint
-echo "ok actionlint"
+def run(*args):
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode:
+        print(result.stdout, file=sys.stderr, flush=True)
+        result.check_returncode()
+    if result.stdout:
+        print(result.stdout, end="", flush=True)
 
-scripts/test-machine-lock
-echo "ok machine-lock"
 
-# These need no GUI session: the mock services, the arithmetic, the process sensors, and that the Swift parts build.
-python3 -m unittest discover -s bench/tests -t bench 2>"$WORK/bench" || { cat "$WORK/bench" >&2; exit 1; }
-echo "ok bench: $(grep '^Ran' "$WORK/bench")"
-bench/targets/build minwk "$WORK/targets" >/dev/null
-echo "ok bench target"
+def static_checks():
+    files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    shell = []
+    for name in files.split(b"\0"):
+        path = Path(os.fsdecode(name))
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as source:
+            first = source.readline(256).rstrip()
+        if re.fullmatch(rb"#!.*[/ ](ba)?sh", first):
+            shell.append(path)
+        if path.suffix == ".py" or re.fullmatch(rb"#!.*[/ ]python3?", first):
+            compile(path.read_bytes(), str(path), "exec")
+        if path.suffix == ".json":
+            try:
+                json.loads(path.read_bytes())
+            except ValueError as error:
+                sys.exit(f"{path}: {error}")
+        if path.parts[0] in ("app", "tests", "release") and path.suffix in (".js", ".mjs", ".cjs"):
+            run("node", "--check", path)
+    if not shell:
+        sys.exit("check: found no shell scripts")
+    run("shellcheck", "--", *shell)
+    run("actionlint")
+    run("plutil", "-lint", "release/entitlements.plist")
 
-# The Swift toolchain must build and run a binary against the current SDK.
-printf 'import WebKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\n' >"$WORK/main.swift"
-xcrun swiftc -o "$WORK/probe" "$WORK/main.swift"
-echo "ok swift: $("$WORK/probe")"
 
-for file in app/*.js tests/*.js release/*.mjs; do
-  node --check "$file"
-done
-node --test tests/*.test.js
+def swift_checks():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        run("bench/targets/build", "minwk", work / "targets")
+        main = work / "main.swift"
+        main.write_text("import WebKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\n")
+        run("xcrun", "swiftc", "-o", work / "probe", main)
+        run(work / "probe")
+
+
+def tests():
+    run("python3", "-m", "unittest", "discover", "-s", "bench/targets/tests")
+    run("python3", "-m", "unittest", "discover", "-s", "release/tests")
+    run("node", "--test", "tests/*.test.js")
+
+
+# Keep the lock until every job has exited, including when one of them fails.
+with ThreadPoolExecutor(max_workers=4) as pool:
+    jobs = {
+        "bench": pool.submit(run, "python3", "-m", "unittest", "discover", "-s", "bench/tests", "-t", "bench"),
+        "machine-lock": pool.submit(run, "scripts/test-machine-lock"),
+        "swift": pool.submit(swift_checks),
+        "static": pool.submit(static_checks),
+        "tests": pool.submit(tests),
+    }
+    for name, job in jobs.items():
+        job.result()
+        print(f"ok {name}")
