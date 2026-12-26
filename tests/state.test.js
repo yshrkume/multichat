@@ -128,11 +128,18 @@ test('通知の停止は期限内だけ復元し、破損した期限と個別�
   const dir = profile(t)
   const state = load(dir)
   state.items[0].muted = true
-  for (const deadline of [Date.now() - 1, 'never', Date.now() + 86400000, Date.now() + 60000]) {
+  const now = Date.now()
+  const quarter = now + 15 * 60000
+  const hour = now + 3600000
+  const fourHours = now + 4 * 3600000
+  for (const [deadline, expected] of [
+    [now - 1, undefined], ['never', undefined], [now + 86400000, undefined],
+    [quarter, quarter], [hour, hour], [fourHours, fourHours]
+  ]) {
     state.pauseUntil = deadline
     save(dir, state)
     const restored = load(dir)
-    assert.equal(restored.pauseUntil, deadline > Date.now() && deadline < Date.now() + 3600000 ? deadline : undefined)
+    assert.equal(restored.pauseUntil, expected)
     assert.equal(restored.items[0].muted, true)
   }
 })
