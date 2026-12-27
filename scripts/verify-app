@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/profile" "$tmp/release"
+mkdir "$tmp/profile" "$tmp/other" "$tmp/release"
 cp -R app "$tmp/"
 cp tests/journey.js "$tmp/app/"
 node -e "const file = process.argv[1]; const pkg = require(file); pkg.main = 'journey.js'; require('node:fs').writeFileSync(file, JSON.stringify(pkg))" "$tmp/app/package.json"
@@ -17,7 +17,18 @@ mkdir -p "$out"
 echo "$out"
 "$tmp/release/run" build --verify >"$out/build.log" 2>&1
 binary="$tmp/release/dist/Multichat Verify.app/Contents/MacOS/Multichat Verify"
-for pass in first restore; do
-  "$binary" "$tmp/profile" "$out" "$pass" >"$out/$pass.log" 2>&1
+for pass in first restore export receive reopen; do
+  case $pass in receive|reopen) profile=$tmp/other ;; *) profile=$tmp/profile ;; esac
+  "$binary" "$profile" "$out" "$pass" >"$out/$pass.log" 2>&1
   grep "^PASS" "$out/$pass.log"
+  if [ "$pass" = receive ]; then
+    tries=0
+    until grep -qs "^exit" "$out/import.log"; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 60 ]; then echo "verify: import did not finish" >&2; exit 1; fi
+      sleep 1
+    done
+    sleep 1
+    grep "^PASS signed in" "$out/import.log"
+  fi
 done
