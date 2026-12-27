@@ -79,6 +79,13 @@ dialog.showSaveDialog = async () => {
   fs.chmodSync(transferFile, 0o666)
   return { filePath: transferFile }
 }
+// この Mac のログイン項目は変えない。
+const login = { openAtLogin: false, status: 'not-registered', blocked: false }
+app.getLoginItemSettings = () => ({ openAtLogin: login.openAtLogin, status: login.status })
+app.setLoginItemSettings = ({ openAtLogin }) => {
+  login.openAtLogin = openAtLogin && !login.blocked
+  login.status = !openAtLogin ? 'not-registered' : login.blocked ? 'requires-approval' : 'enabled'
+}
 dialog.showOpenDialog = async () => ({ filePaths: [transferFile] })
 require('./main')
 
@@ -199,6 +206,21 @@ async function run() {
     console.log('PASS imported sign-in survives a restart')
     return
   }
+  const checked = () => Menu.getApplicationMenu().getMenuItemById('login').checked
+  assert.ok(!checked())
+  command('ログイン時に開く')
+  assert.deepEqual([login.openAtLogin, checked()], [true, true])
+  command('ログイン時に開く')
+  assert.deepEqual([login.openAtLogin, checked(), external], [false, false, []])
+  login.blocked = true
+  command('ログイン時に開く')
+  assert.ok(!checked())
+  await until('Login Items settings', () => external.length)
+  assert.deepEqual(external.splice(0), ['x-apple.systempreferences:com.apple.LoginItems-Settings.extension'])
+  login.openAtLogin = true
+  app.emit('did-become-active')
+  assert.ok(checked())
+  console.log('PASS open at login follows the menu and System Settings')
   const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))
   await discord.loadURL('https://discord.com/channels/@me')
   const discordBadge = () => js('document.querySelector("[data-id=discord] .badge").innerText')

@@ -149,6 +149,24 @@ function pauseUntil(deadline) {
   menu()
 }
 
+function opensAtLogin() {
+  return app.getLoginItemSettings().openAtLogin
+}
+
+function toggleOpenAtLogin() {
+  const openAtLogin = !opensAtLogin()
+  app.setLoginItemSettings({ openAtLogin })
+  // システム設定で切ってあると、登録しても許可されるまで開かない。許可する画面を出す。
+  if (openAtLogin && app.getLoginItemSettings().status === 'requires-approval') {
+    shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension')
+  }
+  showOpenAtLogin()
+}
+
+function showOpenAtLogin() {
+  Menu.getApplicationMenu().getMenuItemById('login').checked = opensAtLogin()
+}
+
 function menu() {
   const current = () => views.get(state.active).view.webContents
   const history = () => current().navigationHistory
@@ -157,7 +175,21 @@ function menu() {
     wc.zoomLevel = delta ? Math.max(-3, Math.min(5, wc.zoomLevel + delta)) : 0
   }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: 'appMenu' }, { role: 'editMenu' },
+    { role: 'appMenu', submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      {
+        id: 'login', label: 'ログイン時に開く', type: 'checkbox', enabled: app.isPackaged,
+        checked: opensAtLogin(), click: toggleOpenAtLogin
+      },
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+      { type: 'separator' },
+      { role: 'quit' }
+    ] },
+    { role: 'editMenu' },
     { label: '表示', submenu: [
       { label: '拡大', accelerator: 'Cmd+=', click: () => zoom(1) },
       { label: '縮小', accelerator: 'Cmd+-', click: () => zoom(-1) },
@@ -670,6 +702,8 @@ async function start() {
     }))).then(finish)
   })
   app.on('activate', showWindow)
+  // システム設定の「ログイン項目」でも切り替えられるので、戻ってきたら読み直す。
+  app.on('did-become-active', showOpenAtLogin)
   app.on('second-instance', showWindow)
   powerMonitor.on('resume', () => {
     if (quitting) return

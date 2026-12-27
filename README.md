@@ -84,6 +84,7 @@ To build an app for `/Applications`, you need macOS 27 and a Developer ID Applic
 | Rename, mute, reorder, or change the icon background | Right-click the icon |
 | Move the window | Drag an empty part of the icon column, or the thin border around the page. In 0.4.3 and earlier, drag the title bar. |
 | Move your sign-ins to another Mac | サービス menu → ログインを別の Mac へ書き出す…, then 別の Mac のログインを取り込む… on the other Mac |
+| Open Multichat when you start your Mac | Multichat menu → ログイン時に開く |
 | Quit | ⌘Q. Closing the window keeps Multichat running. |
 
 The export is one encrypted file, and Multichat shows its code once. Anyone with both can use your accounts, so delete the file after you import it. Importing replaces the accounts and sign-ins on that Mac. A service may still ask you to sign in, and Messenger may ask for the PIN of your encrypted chats.
