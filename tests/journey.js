@@ -32,6 +32,7 @@ app.on('session-created', created => {
     if (site === 'app.slack.com') {
       return html('<title>general (Channel) - Team - Slack</title><script>window.worker = navigator.serviceWorker.register("/worker.js")</script>')
     }
+    if (site === 'frame.example') return html('<style>*{margin:0}button{width:300px;height:200px}</style><button>')
     const title = site === 'mail.google.com' ? 'Inbox (13) - Gmail' : '(7) Discord'
     return html('<title>' + title + '</title><h1>' + site + '</h1><a href="https://example.org/away">外部リンク</a>')
   })
@@ -241,6 +242,50 @@ async function run() {
   await click('[data-id=gmail] .service')
   await until('return to Gmail', async () => await selected() === 'gmail')
   console.log('PASS draft retained on resume signal, logout badge cleared, shortcut')
+  // 別サイトの枠は、クリックされたときに1つだけ窓を開ける。空のままの窓は見せない。
+  await gmail.loadURL('https://mail.google.com/')
+  await gmail.executeJavaScript(`new Promise(resolve => {
+    const frame = document.createElement('iframe')
+    frame.style = 'position:fixed;left:0;top:0;width:300px;height:200px;border:0'
+    frame.src = 'https://frame.example/'
+    frame.onload = () => resolve(true)
+    document.body.append(frame)
+  })`)
+  await delay(5100) // 直前のキー入力を忘れるまで待つ。
+  external.length = 0
+  const frame = gmail.mainFrame.frames[0]
+  const popups = () => BrowserWindow.getAllWindows().filter(w => w !== win)
+  await frame.executeJavaScript('open("https://example.org/ad"); open("about:blank"); true')
+  await delay(250)
+  assert.deepEqual([external, popups()], [[], []])
+  gmail.debugger.attach()
+  const press = async code => {
+    await frame.executeJavaScript(`document.querySelector('button').onclick = () => { ${code} }; true`)
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await gmail.debugger.sendCommand('Input.dispatchMouseEvent', { type, x: 100, y: 100, button: 'left', clickCount: 1 })
+    }
+  }
+  await press('open("https://example.org/1"); open("https://example.org/2")')
+  await until('one link per click', () => external.length)
+  await press('window.made = open("about:blank", "", "frame=no,alwaysOnTop=yes,width=500,height=400")')
+  await until('popup', () => popups().length)
+  await delay(250)
+  const [made] = popups()
+  assert.deepEqual([external, made.isVisible(), made.isAlwaysOnTop()], [['https://example.org/1'], false, false])
+  assert.notDeepEqual(made.getContentSize(), made.getSize())
+  await frame.executeJavaScript('made.location = "https://accounts.google.com/"; true')
+  await until('popup shown at a sign-in page', () => made.isVisible())
+  made.destroy()
+  gmail.debugger.detach()
+  win.focus()
+  console.log('PASS outside frames open one window per click, hidden while blank')
+  await chatwork.executeJavaScript('window.close()').catch(() => {})
+  await until('page that closed itself', () => chatwork.isDestroyed() && services().some(w => w.getURL().includes('chatwork')))
+  await click('[data-id=chatwork] .service')
+  await until('select reopened page', async () => await selected() === 'chatwork')
+  await click('[data-id=gmail] .service')
+  await until('return to Gmail', async () => await selected() === 'gmail')
+  console.log('PASS a page that closes itself comes back')
   const server = http.createServer()
   let socket
   server.on('upgrade', (request, client) => {

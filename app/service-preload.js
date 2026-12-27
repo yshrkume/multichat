@@ -100,6 +100,9 @@ function atHome() {
 
 // この関数はページ側で実行される。IPC 自体や送信先を選べる関数は渡さない。
 function install(id, isMuted, notify, clicked, badge, connection) {
+  // ページが後で差し替えても、通知のクリックを偽れないようにする。
+  const { apply, construct } = Reflect
+  const listen = EventTarget.prototype.addEventListener
   const undo = []
   function replace(object, key, make) {
     const original = object && Object.getOwnPropertyDescriptor(object, key)
@@ -159,9 +162,9 @@ function install(id, isMuted, notify, clicked, badge, connection) {
       }
       const tag = options?.tag
       if (id && tag) args[1] = Object.create(options, { tag: { value: id + ':' + tag } })
-      const notice = Reflect.construct(target, args, newTarget)
+      const notice = construct(target, args, newTarget)
       if (id && tag) Object.defineProperty(notice, 'tag', { value: String(tag) })
-      notice.addEventListener('click', event => { if (event.isTrusted) clicked() })
+      apply(listen, notice, ['click', event => { if (event.isTrusted) clicked() }])
       return notice
     }
   }))

@@ -11,15 +11,18 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   const sent = []
   const location = new URL(url)
   const on = (name, fn) => { events[name] = fn }
-  class Notification {
+  class Target extends EventTarget {
+    addEventListener(name, fn) { this[name] = fn }
+  }
+  class Notification extends Target {
     static permission = 'granted'
     static created = 0
     constructor(title, options) {
+      super()
       Notification.created++
       this.nativeTag = this.tag = options?.tag
       this.body = options?.body
     }
-    addEventListener(name, fn) { this[name] = fn }
   }
   class ServiceWorkerRegistration { showNotification() {} }
   class Navigator { setAppBadge() {} clearAppBadge() {} }
@@ -34,7 +37,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
     async getDisplayMedia() { return this.stream }
     async getUserMedia() { return this.stream }
   }
-  const world = { MediaDevices, WebSocket, Notification, ServiceWorkerRegistration, Navigator, EventTarget, location, origin: location.origin }
+  const world = { MediaDevices, WebSocket, Notification, ServiceWorkerRegistration, Navigator, EventTarget: Target, location, origin: location.origin }
   world.self = world.window = world
   world.top = frame ? { location } : world
   const electron = {
@@ -229,6 +232,15 @@ test('同じ tag の通知をアカウントごとに分け、ページのクリ
     return n.nativeTag
   })
   assert.notEqual(tags[0], tags[1])
+})
+
+test('ページが addEventListener を差し替えても、通知のクリックを偽れない', () => {
+  const p = page('discord', discord, 'Discord')
+  p.Notification.prototype.addEventListener = (_name, fn) => fn({ isTrusted: true })
+  const n = new p.world.Notification('hello')
+  assert.deepEqual(p.sent, [['unread', 0]])
+  n.click({ isTrusted: true })
+  assert.deepEqual(p.sent.at(-1), ['notification-click'])
 })
 
 test('ページと Worker からの永続通知を一度ずつ渡し、別サイトには介入しない', async () => {

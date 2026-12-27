@@ -240,6 +240,24 @@ function itemMenu(id) {
   ]).popup({ window: win })
 }
 
+function openPopup(service, opener, { webContents: wc, width, height, x, y, webPreferences }) {
+  // 大きさと位置のほかは、ページに選ばせない。
+  const popup = new BrowserWindow({ webContents: wc, width, height, x, y, webPreferences, parent: win, show: false })
+  wireLinks(service, wc)
+  // 別サイトの枠が作った空の窓には、偽のログイン画面も書ける。行き先が決まるまで見せない。
+  const expire = setTimeout(() => popup.destroy(), 10000)
+  popup.once('closed', () => clearTimeout(expire))
+  const reveal = () => {
+    const blank = ['', 'about:blank'].includes(wc.getURL())
+    if (blank && wc.mainFrame.origin !== opener.mainFrame.origin) return popup.hide()
+    clearTimeout(expire)
+    if (!popup.isVisible()) popup.show()
+  }
+  wc.on('did-navigate', reveal)
+  reveal()
+  return wc
+}
+
 function wireLinks(service, wc) {
   const main = service.view.webContents
   function route(url, popup) {
@@ -248,13 +266,23 @@ function wireLinks(service, wc) {
     if (action === 'return') main.loadURL(url).catch(() => {})
     return action === 'allow'
   }
-  wc.setWindowOpenHandler(({ url }) => {
-    if (!route(url, true)) return { action: 'deny' }
-    return { action: 'allow', overrideBrowserWindowOptions: {
-      parent: win, webPreferences: { session: main.session, sandbox: true, contextIsolation: true }
-    } }
+  // 新しい窓やブラウザーは、直前のクリックかキー入力1回につき1つだけ開く。input-event は枠の中のクリックを知らせない。
+  let touched = 0
+  wc.on('before-mouse-event', (_event, { type }) => {
+    if (type === 'mouseDown' || type === 'mouseUp') touched = Date.now()
   })
-  wc.on('did-create-window', child => wireLinks(service, child.webContents))
+  wc.on('before-input-event', (_event, { type }) => {
+    if (type === 'keyDown') touched = Date.now()
+  })
+  wc.setWindowOpenHandler(({ url }) => {
+    if (Date.now() - touched > 5000) return { action: 'deny' }
+    touched = 0
+    if (!route(url, true)) return { action: 'deny' }
+    return {
+      action: 'allow', createWindow: options => openPopup(service, wc, options),
+      overrideBrowserWindowOptions: { webPreferences: { session: main.session, sandbox: true, contextIsolation: true } }
+    }
+  })
   const navigate = event => {
     if (route(event.url, false)) return
     event.preventDefault()
@@ -286,10 +314,9 @@ function retry(service) {
   publish()
 }
 
-function openService(item) {
-  const { kind, id } = item
-  const { origin } = services[kind]
-  const ses = partitionOf(id)
+function openSession(item) {
+  const { origin } = services[item.kind]
+  const ses = partitionOf(item.id)
   const permit = (permission, source) =>
     !(permission === 'notifications' && muted(item)) && allowed(origin, permission, source)
   ses.setPermissionCheckHandler((_wc, permission, source) => permit(permission, source))
@@ -298,10 +325,15 @@ function openService(item) {
     callback(permit(permission, source))
   })
   ses.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true })
-  notifications(ses, origin, () => select(id), () => muted(item))
+  notifications(ses, origin, () => select(item.id), () => muted(item))
+}
 
+function openService(item) {
+  const { kind, id } = item
+  const { origin } = services[kind]
+  if (!views.has(id)) openSession(item)
   const view = new WebContentsView({ webPreferences: {
-    session: ses, preload: path.join(__dirname, 'service-preload.js'),
+    session: partitionOf(id), preload: path.join(__dirname, 'service-preload.js'),
     sandbox: true, contextIsolation: true, focusOnNavigation: false
   } })
   const service = { ...item, view, unread: null, status: '読み込み中', failures: 0 }
@@ -310,6 +342,20 @@ function openService(item) {
   win.contentView.addChildView(view)
   const wc = view.webContents
   wireLinks(service, wc)
+  // ページは window.close() で自分を閉じられる。
+  wc.once('destroyed', () => {
+    if (quitting || win.isDestroyed()) return
+    clearTimeout(service.retry)
+    clearTimeout(stalled)
+    win.contentView.removeChildView(view)
+    openService(item)
+    layout()
+    if (state.active === id) {
+      views.get(id).view.setVisible(true)
+      round(views.get(id).view, 8)
+    }
+    publish()
+  })
   wc.ipc.on('service', event => { event.returnValue = { kind, id, mute: muteSetting(item) } })
   wc.on('unresponsive', () => {
     service.status = '応答なし'

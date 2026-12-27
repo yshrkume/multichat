@@ -39,7 +39,7 @@ Homebrew を使わないなら、[最新のリリース](https://github.com/yshr
 
 自動では更新しない。更新は `brew update && brew upgrade --cask yshrkume/multichat/multichat`。開いている Multichat は Homebrew が終了し、新しい版で開き直す。
 
-消すときは `brew uninstall --cask yshrkume/multichat/multichat`。`--zap` を付けると、ログインと設定も消える。
+消すときは `brew uninstall --cask yshrkume/multichat/multichat`。`--zap` を付けると、ログインと設定もゴミ箱に移る。ゴミ箱を空にするまでは読み取れる。
 
 ## Ferdium との比較
 
@@ -64,7 +64,7 @@ cd multichat
 npx electron@$(node -p 'require("./release/electron.json").version') app --user-data-dir="$HOME/multichat-dev"
 ```
 
-`--user-data-dir` は、インストール済みの Multichat とデータを分けるために付ける。このフォルダを消すとログインも消える。
+`--user-data-dir` は、インストール済みの Multichat とデータを分けるために付ける。このフォルダを消すとログインも消える。配布版と違って Cookie を暗号化せずに保存するので、試験用のアカウントを使う。
 
 `/Applications` に置くアプリを作るには、macOS 27 と Developer ID Application 証明書が要る。[更新と配布の手順](docs/release.md)に従う。
 
