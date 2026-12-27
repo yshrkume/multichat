@@ -425,6 +425,7 @@ async function restartWith(job) {
   try {
     fs.writeFileSync(pending, await safeStorage.encryptStringAsync(JSON.stringify(job)), { mode: 0o600 })
   } catch {
+    fs.rmSync(pending, { force: true })
     dialog.showErrorBox('ログインを移せません', 'ディスクの空き容量と書き込み権限を確認してください。')
     return false
   }
@@ -489,10 +490,17 @@ const tell = (message, detail) => () => dialog.showMessageBox(win, { message, de
 
 // 窓を開いた後にすることを返す。
 async function transfer() {
-  const undone = rollback(dir)
+  let undone
+  try {
+    undone = rollback(dir)
+  } catch {
+    dialog.showErrorBox('前のログインに戻せません', 'ディスクの空き容量と書き込み権限を確かめて、もう一度開いてください。前のログインは残っています。')
+    app.exit(1)
+    await new Promise(() => {})
+  }
   const sealed = fs.existsSync(pending) && fs.readFileSync(pending)
   fs.rmSync(pending, { force: true })
-  if (undone) return tell('ログインの取り込みを取り消しました', '途中で止まったので、前のログインと並び順に戻しました。もう一度試してください。')
+  if (undone) return tell('ログインの取り込みを取り消しました', '途中で止まったので、前のログインと並び順に戻しました。空き容量と、ゴミ箱を使えるかを確かめて、もう一度試してください。')
   if (!sealed) return
   try {
     const { payload } = JSON.parse((await safeStorage.decryptStringAsync(sealed)).result)

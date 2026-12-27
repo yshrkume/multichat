@@ -65,7 +65,7 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   fs.writeFileSync(path.join(from, 'Partitions/slack/Local Storage/leveldb/.DS_Store'), '')
   const cookie = { name: 'sid', value: 'v', domain: 'mail.google.com', hostOnly: true, path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9 }
   const wide = { ...cookie, name: 'wide', domain: '.google.com', hostOnly: false }
-  const source = sessions({ gmail: [cookie, wide, { ...cookie, name: 'refused' }] })
+  const source = sessions({ gmail: [cookie, wide, { ...cookie, name: 'plain', secure: false }, { ...cookie, name: 'refused' }] })
   const payload = JSON.parse(JSON.stringify(await pack(from, source.of)))
 
   const to = profile(t)
@@ -81,6 +81,7 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   const saved = id => path.join(to, 'Partitions', id, 'Local Storage/leveldb')
   const discarded = []
   const failed = await unpack(to, payload, open, async old => {
+    assert.equal(flushed.length, 6)
     discarded.push(fs.readFileSync(path.join(old, 'Partitions/gmail/Local Storage/leveldb/000003.log'), 'utf8'))
     fs.rmSync(old, { recursive: true })
   })
@@ -92,10 +93,12 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   assert.equal(fs.readFileSync(path.join(saved(second.id), '000003.log'), 'utf8'), 'discord token')
   assert.ok(!fs.existsSync(path.join(saved('slack'), 'LOCK')))
   assert.ok(!fs.existsSync(saved('messenger')))
-  const [host, domain] = target.jars.get('gmail')
+  const [host, domain, plain] = target.jars.get('gmail')
   assert.deepEqual(host, {
     url: 'https://mail.google.com/', name: 'sid', value: 'v', path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9
   })
+  assert.equal(plain.url, 'https://mail.google.com/')
+  assert.equal(plain.secure, false)
   assert.equal(domain.domain, '.google.com')
   assert.equal(domain.url, 'https://google.com/')
 })
