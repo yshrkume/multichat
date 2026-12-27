@@ -7,6 +7,7 @@ cask "multichat" do
   desc "Slack, Gmail, Chatwork, Discord and Messenger in one window"
   homepage "https://github.com/yshrkume/multichat"
 
+  auto_updates true
   depends_on arch: :arm64
   depends_on macos: :golden_gate
 
@@ -16,6 +17,7 @@ cask "multichat" do
 
   zap trash: [
     "~/Library/Application Support/Multichat",
+    "~/Library/Caches/com.yshrkume.multichat.ShipIt",
     "~/Library/Preferences/com.yshrkume.multichat.plist",
   ]
 end

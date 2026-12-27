@@ -37,7 +37,7 @@ brew install --cask yshrkume/multichat/multichat
 
 Homebrew を使わないなら、[最新のリリース](https://github.com/yshrkume/multichat/releases/latest)から ZIP を取り、開いてアプリケーションフォルダに移す。アプリは署名と Apple の公証を受けている。
 
-自動では更新しない。更新は `brew update && brew upgrade --cask yshrkume/multichat/multichat`。開いている Multichat は Homebrew が終了し、新しい版で開き直す。
+0.8.0 からは自動で更新する。6時間ごとに GitHub を確かめ、新しい版を裏でダウンロードし、次に開いたときに切り替わる。すぐ切り替えるには、通知をクリックするか、「Multichat」メニューの「（版）に更新…」を選ぶ。それより古い版の更新は `brew update && brew upgrade --cask yshrkume/multichat/multichat`。開いている Multichat は Homebrew が終了し、新しい版で開き直す。
 
 消すときは `brew uninstall --cask yshrkume/multichat/multichat`。`--zap` を付けると、ログインと設定もゴミ箱に移る。ゴミ箱を空にするまでは読み取れる。
 
@@ -95,7 +95,7 @@ npx electron@$(node -p 'require("./release/electron.json").version') app --user-
 
 ## プライバシー
 
-サーバーも利用状況の送信もない。各サービスは自分のサイトを開き、ログインは Mac のデータフォルダに保存する。データフォルダは、インストールした版なら `~/Library/Application Support/Multichat`、ソースから動かすなら `--user-data-dir` に指定した場所。Multichat は、ページの題名、未読の表示、接続の状態を Mac の中で読む。メッセージは記録しない。
+サーバーも利用状況の送信もない。インストールした版は、更新を確かめるために GitHub からファイルを取るので、IP アドレスが GitHub に伝わる。各サービスは自分のサイトを開き、ログインは Mac のデータフォルダに保存する。データフォルダは、インストールした版なら `~/Library/Application Support/Multichat`、ソースから動かすなら `--user-data-dir` に指定した場所。Multichat は、ページの題名、未読の表示、接続の状態を Mac の中で読む。メッセージは記録しない。
 
 ## 開発
 

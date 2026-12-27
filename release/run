@@ -214,8 +214,10 @@ def check_settings(app, entitlements):
     for bundle in (app, *(app / "Contents/Frameworks").glob("*.app")):
         if plistlib.loads(command("codesign", "-d", "--entitlements", "-", "--xml", bundle)) != expected:
             sys.exit("アプリの権限が entitlements.plist と違います。作り直してください")
-    if plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("LSFileQuarantineEnabled") is not True:
-        sys.exit("ダウンロードに検疫印を付ける設定がありません。作り直してください")
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    for key in ("LSFileQuarantineEnabled", "ElectronSquirrelPreventDowngrades"):
+        if info.get(key) is not True:
+            sys.exit(f"Info.plist に {key} がありません。作り直してください")
     binary = (app / "Contents/Frameworks/Electron Framework.framework/Electron Framework").read_bytes()
     # 目印、形式の版、個数に続いて、build.mjs の fuses と同じ順に 0 か 1 が並ぶ。7番目は build.mjs で変えない。
     fuses = re.findall(rb"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX\x01.([01]{8})", binary, re.S)
@@ -230,6 +232,14 @@ def point_cask(cask, version, sha256):
         if count != 1:
             sys.exit(f"{cask} の {key} を更新できません")
     cask.write_text(text)
+
+
+def manifest(version, archive, sha256):
+    """インストール済みのアプリが、自動更新のために読む一覧。"""
+    return {"currentRelease": version, "releases": [{"version": version, "updateTo": {
+        "version": version, "name": version, "sha256": sha256, "size": archive.stat().st_size,
+        "url": f"https://github.com/{REPO}/releases/download/v{version}/{archive.name}",
+    }}]}
 
 
 def publish(dry):
@@ -265,7 +275,9 @@ def publish(dry):
             sys.exit(f"{tag} のタグが別のコミットを指しています")
         checksum = Path(f"{archive}.sha256")
         checksum.write_text(f"{sha256}  {archive.name}\n")
-        print(command("gh", "release", "create", tag, archive, checksum, "--repo", REPO, "--target", commit,
+        feed = DIST / "update.json"
+        feed.write_text(json.dumps(manifest(version, archive, sha256), indent=2) + "\n")
+        print(command("gh", "release", "create", tag, archive, checksum, feed, "--repo", REPO, "--target", commit,
                       "--title", f"Multichat {version}", "--generate-notes").decode().strip())
     point_cask(CASK, version, sha256)
     print(f"{CASK} を更新しました。PR で main に入れてください")

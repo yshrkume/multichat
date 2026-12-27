@@ -1,0 +1,65 @@
+#!/bin/sh
+# Builds two signed verification versions and lets the old one update itself to the new one.
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+name="Multichat Verify"
+archive="electron-v$(node -p "require('./release/electron.json').version")-darwin-arm64.zip"
+build() {
+  mkdir -p "$tmp/$1/release/dist"
+  cp -R app "$tmp/$1/"
+  cp tests/update.js "$tmp/$1/app/"
+  node -e "const [file, version] = process.argv.slice(1); const pkg = require(file); Object.assign(pkg, { main: 'update.js', version }); require('node:fs').writeFileSync(file, JSON.stringify(pkg))" "$tmp/$1/app/package.json" "$1"
+  rsync -a --exclude=node_modules --exclude=dist release/ "$tmp/$1/release/"
+  if [ -f "release/dist/$archive" ]; then cp "release/dist/$archive" "$tmp/$1/release/dist/"; fi
+  "$tmp/$1/release/run" build --verify >"$tmp/$1/build.log" 2>&1 || { cat "$tmp/$1/build.log" >&2; return 1; }
+  ditto -c -k --norsrc --keepParent "$tmp/$1/release/dist/$name.app" "$tmp/$1.zip"
+}
+build 1.0.0 & old=$!
+build 1.0.1
+wait "$old"
+
+# start <case> <installed version> <served version> <version the feed claims> [later]
+start() {
+  mkdir "$tmp/$1"
+  cp -R "$tmp/$2/release/dist/$name.app" "$tmp/$1/"
+  printf '{"serve": "%s", "offer": "%s", "later": %s}' "$tmp/$3.zip" "$4" "${5:-false}" >"$tmp/$1/case.json"
+  "$tmp/$1/$name.app/Contents/MacOS/$name" "$tmp/$1" >"$tmp/$1/output.log" 2>&1 || true
+}
+fail() { cat "$tmp/$1/log" "$tmp/$1/output.log" >&2; echo "verify-update: $2" >&2; exit 1; }
+version() { plutil -extract CFBundleShortVersionString raw "$tmp/$1/$name.app/Contents/Info.plist"; }
+
+opened() { grep -q "^reopened" "$tmp/$1/log"; }
+updated() { [ "$(version "$1" 2>/dev/null)" = 1.0.1 ]; }
+# wait_for <case> <test> <message>
+wait_for() {
+  tries=0
+  until "$2" "$1"; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 30 ]; then fail "$1" "$3"; fi
+    sleep 1
+  done
+}
+
+start newer 1.0.0 1.0.1 1.0.1
+wait_for newer opened "the new version did not open"
+grep -qx "feed https://github.com/yshrkume/multichat/releases/latest/download/update.json" "$tmp/newer/log" || fail newer "unexpected feed"
+grep -qx "reopened 1.0.1" "$tmp/newer/log" || fail newer "the old version opened again"
+codesign --verify --deep --strict "$tmp/newer/$name.app"
+if xattr -r "$tmp/newer/$name.app" | grep -q quarantine; then fail newer "macOS would ask before it opens the new version"; fi
+echo "PASS an old version downloads the new one, replaces itself and opens again"
+
+start later 1.0.0 1.0.1 1.0.1 true
+wait_for later updated "quitting did not install the new version"
+sleep 2
+if opened later; then fail later "the app opened again after a plain quit"; fi
+echo "PASS the new version waits until a plain quit, and does not open by itself"
+
+start older 1.0.1 1.0.0 9.9.9
+grep -q "^refused" "$tmp/older/log" || fail older "an older version was accepted"
+[ "$(version older)" = 1.0.1 ] || fail older "an older version was installed"
+echo "PASS an older version is refused"
+launchctl remove com.yshrkume.multichat.verify.ShipIt 2>/dev/null || true
+rm -rf "$HOME/Library/Caches/com.yshrkume.multichat.verify.ShipIt"

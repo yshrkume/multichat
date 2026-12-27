@@ -17,12 +17,15 @@ const [dir] = await packager({
     const pkg = JSON.parse(readFileSync(file, 'utf8'))
     if (appBundleId.endsWith('.verify')) pkg.name = 'multichat-verify'
     pkg.productName = name
+    pkg.bundleId = appBundleId
     writeFileSync(file, JSON.stringify(pkg))
   }],
   extendInfo: {
     LSMinimumSystemVersion: '27.0',
     // Electron は保存したファイルに検疫印を付けない。印がないと、開くときに Gatekeeper が確認しない。
     LSFileQuarantineEnabled: true,
+    // 署名の正しい古い版を配られても、自動更新で戻らない。
+    ElectronSquirrelPreventDowngrades: true,
     NSMicrophoneUsageDescription: '音声通話でマイクを使います。',
     NSCameraUsageDescription: 'ビデオ通話でカメラを使います。'
   }
