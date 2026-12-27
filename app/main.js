@@ -8,6 +8,9 @@ const { load, save, add, move, label, rename, tones, paint, toneOf } = require('
 const notifications = require('./notifications')
 const { newCode, seal, unseal, pack, unpack, rollback, interrupted } = require('./transfer')
 
+// Chromium の起動オプションで、外から画面を操作したり通信を記録したりできる。配布版では一つも受け付けない。
+if (app.isPackaged && process.argv.slice(1).some(arg => arg.startsWith('-'))) process.exit(1)
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'multichat', privileges: { standard: true, secure: true } }
 ])
