@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -73,6 +74,18 @@ class Publish(unittest.TestCase):
             (source / "sub/main.js").write_text("two")
             with self.assertRaisesRegex(SystemExit, "作り直して"):
                 run.check_source(app, source)
+
+    def test_update_feed_points_at_the_published_zip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "Multichat-9.8.7-arm64.zip"
+            archive.write_bytes(b"zip")
+            feed = run.manifest("9.8.7", archive, "a" * 64)
+        [release] = feed["releases"]
+        self.assertEqual({feed["currentRelease"], release["version"], release["updateTo"]["version"]}, {"9.8.7"})
+        cask = run.CASK.read_text()
+        url = re.search(r'url "(.*)"', cask)[1].replace("#{version}", "9.8.7")
+        self.assertEqual(release["updateTo"]["url"], url)
+        self.assertEqual((release["updateTo"]["size"], release["updateTo"]["sha256"]), (3, "a" * 64))
 
 
 class Cask(unittest.TestCase):

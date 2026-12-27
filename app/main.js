@@ -1,11 +1,12 @@
 'use strict'
 
-const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, protocol, safeStorage, screen, session, shell } = require('electron')
+const { app, autoUpdater, BrowserWindow, Menu, Notification, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, protocol, safeStorage, screen, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { services, startURL, navigation, allowed } = require('./services')
 const { load, save, add, remove, sweep, move, label, rename, tones, paint, toneOf } = require('./state')
 const notifications = require('./notifications')
+const updates = require('./updates')
 const { newCode, seal, unseal, pack, unpack, rollback, interrupted } = require('./transfer')
 
 // Chromium の起動オプションで、外から画面を操作したり通信を記録したりできる。配布版では一つも受け付けない。
@@ -31,6 +32,9 @@ let drawer = false
 let state
 let quitting = false
 let removals = Promise.resolve()
+let closed = false
+let update
+let updateNotice
 let sidebarReady = false
 let saveTimer
 let pauseTimer
@@ -168,6 +172,54 @@ function showOpenAtLogin() {
   Menu.getApplicationMenu().getMenuItemById('login').checked = opensAtLogin()
 }
 
+function updateReady(version) {
+  update = version
+  menu()
+  if (state.pauseUntil > Date.now()) return
+  updateNotice = new Notification({
+    title: `Multichat ${version} の準備ができました`, body: '次に開いたときに新しくなります。クリックすると、いま更新できます。', silent: true
+  })
+  updateNotice.on('click', askUpdate)
+  updateNotice.show()
+}
+
+async function askUpdate() {
+  showWindow()
+  const { response } = await dialog.showMessageBox(win, {
+    message: `Multichat を開き直して ${update} に更新しますか？`,
+    detail: '送信していない文章は、消えることがあります。',
+    buttons: ['開き直して更新', 'あとで'], cancelId: 1
+  })
+  if (!response) restart()
+}
+
+async function restart() {
+  if (quitting) return
+  if (!update) {
+    app.relaunch()
+    return app.quit()
+  }
+  await closePages()
+  autoUpdater.quitAndInstall()
+}
+
+// Discord は閉じる直前にログインを書き戻す。応答しないページは待ち続けない。
+async function closePages() {
+  quitting = true
+  clearTimeout(pauseTimer)
+  persist()
+  await Promise.race([
+    new Promise(resolve => setTimeout(resolve, 2000)),
+    Promise.all([removals, ...Array.from(views.values(), ({ view: { webContents: wc } }) => new Promise(resolve => {
+      if (wc.isDestroyed()) return resolve()
+      wc.once('destroyed', resolve)
+      wc.on('will-prevent-unload', event => event.preventDefault())
+      wc.close({ waitForBeforeUnload: true })
+    }))])
+  ])
+  closed = true
+}
+
 function menu() {
   const current = () => views.get(state.active).view.webContents
   const history = () => current().navigationHistory
@@ -178,6 +230,7 @@ function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu', submenu: [
       { role: 'about' },
+      ...(update ? [{ label: `${update} に更新…`, click: askUpdate }] : []),
       { type: 'separator' },
       {
         id: 'login', label: 'ログイン時に開く', type: 'checkbox', enabled: app.isPackaged,
@@ -580,8 +633,7 @@ async function restartWith(job) {
     dialog.showErrorBox('ログインを移せません', 'ディスクの空き容量と書き込み権限を確認してください。')
     return false
   }
-  app.relaunch()
-  app.quit()
+  restart()
   return true
 }
 
@@ -714,27 +766,10 @@ async function start() {
     event.preventDefault()
     win.hide()
   })
-  let closed = false
   app.on('before-quit', event => {
     if (closed) return
     event.preventDefault()
-    if (quitting) return
-    quitting = true
-    clearTimeout(pauseTimer)
-    persist()
-    const finish = () => {
-      if (closed) return
-      closed = true
-      app.quit()
-    }
-    // Discord は閉じる直前にログインを書き戻す。応答しないページは待ち続けない。
-    setTimeout(finish, 2000)
-    Promise.all([removals, ...Array.from(views.values(), ({ view: { webContents: wc } }) => new Promise(resolve => {
-      if (wc.isDestroyed()) return resolve()
-      wc.once('destroyed', resolve)
-      wc.on('will-prevent-unload', event => event.preventDefault())
-      wc.close({ waitForBeforeUnload: true })
-    }))]).then(finish)
+    if (!quitting) closePages().then(() => app.quit())
   })
   app.on('activate', showWindow)
   // システム設定の「ログイン項目」でも切り替えられるので、戻ってきたら読み直す。
@@ -767,6 +802,7 @@ async function start() {
   scheduleResume()
   layout()
   select(state.active)
+  if (app.isPackaged) updates(updateReady)
   if (finish) {
     showWindow()
     finish()

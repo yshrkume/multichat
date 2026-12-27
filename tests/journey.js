@@ -1,7 +1,7 @@
 'use strict'
 
 // Only packaged in a temporary verification build. Never load an account or contact a service.
-const { app, BrowserWindow, webContents, shell, powerMonitor, session, Menu, nativeTheme, dialog } = require('electron')
+const { app, BrowserWindow, webContents, shell, powerMonitor, session, Menu, nativeTheme, dialog, autoUpdater } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -87,6 +87,8 @@ app.setLoginItemSettings = ({ openAtLogin }) => {
   login.openAtLogin = openAtLogin && !login.blocked
   login.status = !openAtLogin ? 'not-registered' : login.blocked ? 'requires-approval' : 'enabled'
 }
+// 更新は scripts/verify-update で確かめる。
+autoUpdater.checkForUpdates = () => {}
 dialog.showOpenDialog = async () => ({ filePaths: [transferFile] })
 require('./main')
 

@@ -32,7 +32,7 @@ scripts/check
 
 アイコンは両方とも [release/icon.icon](../release/icon.icon) から作る。標準、ダーク、色合い、透明の表示は macOS が描き分ける。編集には Xcode に付属する Icon Composer を使う。`release/icon.icns` はその書き出しで、新しい形式を読めないソフト向けに同梱する。
 
-どちらの版も asar の整合性検証、Cookie 暗号化、hardened runtime を有効にし、署名を `codesign --verify --deep --strict` で検査する。検証版はコピーした package.json の name と productName も分ける。画面の動きは `scripts/verify-app` で、模擬サービスにつないだ検証版を起動して終了まで確かめる。
+どちらの版も asar の整合性検証、Cookie 暗号化、hardened runtime を有効にし、署名を `codesign --verify --deep --strict` で検査する。検証版はコピーした package.json の name と productName も分ける。画面の動きは `scripts/verify-app` で、模擬サービスにつないだ検証版を起動して終了まで確かめる。自動更新は `scripts/verify-update` で、検証版の古い版が新しい版に入れ替わって開き直すことと、古い版には戻らないことを確かめる。Electron を更新したら両方を動かす。自動更新が壊れた版を配ると、その後の版が届かない。
 
 ## 製品版を公証する
 
@@ -54,7 +54,7 @@ release/run publish --dry-run
 release/run publish
 ```
 
-`publish` は、ビルドしたアプリの中身とアプリのコードが origin/main と同じことと、アプリの権限、fuse、検疫の設定を確かめる。公証済みのアプリを ZIP にし、`unzip` で展開したものの署名と公証を検査する。続けて origin/main に `v<版>` のタグを付けて GitHub Releases に出し、[cask](../Casks/multichat.rb) の版と SHA-256 を書き換える。途中で止まったら、もう一度実行すると続きから進む。`--dry-run` は ZIP の検査までで止まる。
+`publish` は、ビルドしたアプリの中身とアプリのコードが origin/main と同じことと、アプリの権限、fuse、検疫の設定を確かめる。公証済みのアプリを ZIP にし、`unzip` で展開したものの署名と公証を検査する。続けて origin/main に `v<版>` のタグを付けて GitHub Releases に出し、[cask](../Casks/multichat.rb) の版と SHA-256 を書き換える。リリースには、インストール済みのアプリが自動更新のために読む `update.json` も置く。公開すると、0.8.0 以降を使っている全員に届く。途中で止まったら、もう一度実行すると続きから進む。`--dry-run` は ZIP の検査までで止まる。
 
 最後に cask の変更を PR で main に入れる。cask が変わる PR では、CI が macOS 27 の新しい環境で `scripts/check-cask` を動かし、Homebrew でのインストール、起動、入れ直し、前の版からの更新、削除を試す。リリースの説明は GitHub で直す。
 
@@ -71,4 +71,4 @@ release/run install
 
 同一ボリューム上で交換し、配置後の検査に失敗したら元に戻す。元に戻す操作も失敗した場合は、表示された場所の旧版を消さずに配置先と両方の署名を確認する。通常の更新に成功すると直前の版が `/Applications/.Multichat-rollback/Multichat.app` に残る。同じ署名の再インストールでは退避版を上書きしない。
 
-起動後に問題があれば終了して `release/run rollback --dry-run` で確認し、`release/run rollback` で退避版と交換する。復旧時は npm に照会しない。初回のインストールには退避版がない。復旧するのはアプリ本体だけで、ユーザーデータは読み書きしない。新しいエンジンが変更したデータ形式までは戻せない。
+起動後に問題があれば、先に GitHub で前のリリースを「latest」にする。問題のある版がほかの Mac へ届くのを止め、戻したアプリが自動更新でまた新しくなるのも防ぐ。それから終了して `release/run rollback --dry-run` で確認し、`release/run rollback` で退避版と交換する。復旧時は npm に照会しない。初回のインストールには退避版がない。復旧するのはアプリ本体だけで、ユーザーデータは読み書きしない。新しいエンジンが変更したデータ形式までは戻せない。
