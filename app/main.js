@@ -4,7 +4,7 @@ const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, p
 const fs = require('node:fs')
 const path = require('node:path')
 const { services, startURL, navigation, allowed } = require('./services')
-const { load, save, add, move, label, rename, tones, paint, toneOf } = require('./state')
+const { load, save, add, remove, sweep, move, label, rename, tones, paint, toneOf } = require('./state')
 const notifications = require('./notifications')
 const { newCode, seal, unseal, pack, unpack, rollback, interrupted } = require('./transfer')
 
@@ -30,6 +30,7 @@ let win
 let drawer = false
 let state
 let quitting = false
+let removals = Promise.resolve()
 let sidebarReady = false
 let saveTimer
 let pauseTimer
@@ -270,8 +271,37 @@ function itemMenu(id) {
     { label: '上へ移動', enabled: index > 0, click: () => reorder(id, index - 1) },
     { label: '下へ移動', enabled: index < state.items.length - 1, click: () => reorder(id, index + 1) },
     { type: 'separator' },
-    { label: '再読み込み', click: () => reload(views.get(id)) }
+    { label: '再読み込み', click: () => reload(views.get(id)) },
+    { type: 'separator' },
+    { label: '削除…', enabled: state.items.length > 1, click: () => removeAccount(item) }
   ]).popup({ window: win })
+}
+
+async function removeAccount(item) {
+  showWindow()
+  const { response } = await dialog.showMessageBox(win, {
+    message: `「${label(item)}」${item.workspace ? `（${item.workspace}）` : ''}を削除しますか？`,
+    detail: `この Mac に保存したログインと設定を消します。${services[item.kind].label} のアカウントやメッセージは消えません。`,
+    buttons: ['削除', 'キャンセル'], defaultId: 1, cancelId: 1
+  })
+  if (response || quitting || !state.items.includes(item) || state.items.length === 1) return
+  if (state.active === item.id) step(1)
+  const { webContents: wc } = views.get(item.id).view
+  const ses = partitionOf(item.id)
+  views.delete(item.id)
+  remove(state, item.id)
+  persist()
+  menu()
+  publish()
+  for (const popup of BrowserWindow.getAllWindows()) {
+    if (popup !== win && popup.webContents.session === ses) popup.destroy()
+  }
+  // 閉じる前に消すと、ページがログインを書き戻す。消し残しは、次に開いたときに保存領域ごと消す。
+  const cleared = new Promise(resolve => {
+    wc.once('destroyed', resolve)
+    wc.close()
+  }).then(() => ses.clearData()).catch(() => {})
+  removals = Promise.all([removals, cleared])
 }
 
 // アドレスのない窓。開いた側が中身を書ける。
@@ -399,6 +429,7 @@ function openService(item) {
     clearTimeout(service.retry)
     clearTimeout(stalled)
     win.contentView.removeChildView(view)
+    if (views.get(id) !== service) return
     openService(item)
     layout()
     if (state.active === id) {
@@ -622,6 +653,10 @@ async function transfer() {
     app.exit(1)
     await new Promise(() => {})
   }
+  // 取り込むと前の保存領域はゴミ箱へ移るので、その前に消す。
+  try {
+    sweep(dir, load(dir))
+  } catch {} // 次に開いたときにもう一度消す。
   const sealed = fs.existsSync(pending) && fs.readFileSync(pending)
   fs.rmSync(pending, { force: true })
   if (undone) return tell('ログインの取り込みを取り消しました', '途中で止まったので、前のログインと並び順に戻しました。空き容量と、ゴミ箱を使えるかを確かめて、もう一度試してください。')
@@ -694,12 +729,12 @@ async function start() {
     }
     // Discord は閉じる直前にログインを書き戻す。応答しないページは待ち続けない。
     setTimeout(finish, 2000)
-    Promise.all(Array.from(views.values(), ({ view: { webContents: wc } }) => new Promise(resolve => {
+    Promise.all([removals, ...Array.from(views.values(), ({ view: { webContents: wc } }) => new Promise(resolve => {
       if (wc.isDestroyed()) return resolve()
       wc.once('destroyed', resolve)
       wc.on('will-prevent-unload', event => event.preventDefault())
       wc.close({ waitForBeforeUnload: true })
-    }))).then(finish)
+    }))]).then(finish)
   })
   app.on('activate', showWindow)
   // システム設定の「ログイン項目」でも切り替えられるので、戻ってきたら読み直す。

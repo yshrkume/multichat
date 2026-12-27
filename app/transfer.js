@@ -61,7 +61,7 @@ async function pack(dir, sessionOf) {
     accounts[id] = { files }
   }
   for (const { id } of items) accounts[id].cookies = await sessionOf(id).cookies.get({})
-  return { items, workspace: items.find(item => item.id === 'slack').workspace, accounts }
+  return { items, workspace: items.find(item => item.id === 'slack')?.workspace ?? '', accounts }
 }
 
 function cookieDetails({ name, value, domain, hostOnly, path: scope, secure, httpOnly, sameSite, expirationDate }) {

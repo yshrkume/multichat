@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { MAX_ACCOUNTS, load, save, add, move, label, paint, toneOf } = require('../app/state')
+const { MAX_ACCOUNTS, load, save, add, remove, sweep, move, label, paint, toneOf } = require('../app/state')
 const { startURL, navigation, allowed } = require('../app/services')
 
 function profile(t) {
@@ -44,6 +44,36 @@ test('別アカウントを移動しても番号と保存先、選択、窓の�
   const restored = load(dir)
   assert.deepEqual(restored, state)
   assert.equal(startURL(restored.items[5]), 'https://team-2.slack.com/')
+})
+
+test('削除したアカウントは開き直しても戻らず、その保存領域だけを消す', t => {
+  const dir = profile(t)
+  const state = load(dir)
+  const second = add(state, 'gmail')
+  fs.writeFileSync(path.join(dir, 'workspace.txt'), 'my-team')
+  const folders = ['slack', 'gmail', second.id].map(id => path.join(dir, 'Partitions', id))
+  for (const folder of folders) fs.mkdirSync(folder, { recursive: true })
+  assert.ok(remove(state, 'gmail'))
+  assert.ok(remove(state, 'slack'))
+  assert.ok(!remove(state, 'missing'))
+  save(dir, state)
+  const restored = load(dir)
+  assert.deepEqual(restored.items.map(label), ['Chatwork', 'Discord', 'Messenger', 'Gmail 2'])
+  sweep(dir, restored)
+  assert.deepEqual(folders.map(folder => fs.existsSync(folder)), [false, false, true])
+  assert.ok(!fs.existsSync(path.join(dir, 'workspace.txt')))
+  assert.deepEqual(load(dir), restored)
+  assert.equal(label(add(restored, 'gmail')), 'Gmail')
+  save(dir, restored)
+  assert.deepEqual(load(dir), restored)
+  for (const { id } of restored.items.slice(1)) assert.ok(remove(restored, id))
+  assert.ok(!remove(restored, 'chatwork'))
+})
+
+test('壊れた削除の記録で、使っているアカウントやほかのフォルダを消さない', t => {
+  const dir = profile(t)
+  save(dir, { ...load(dir), removed: ['gmail', [['gmail']], '../..', '', null, 'constructor'] })
+  assert.equal(load(dir).removed, undefined)
 })
 
 test('不正な追加と移動は無視し、保存先に任意のパスや重複IDを使わない', t => {

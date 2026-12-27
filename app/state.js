@@ -20,7 +20,7 @@ function read(dir, file) {
 function valid(item) {
   const { kind, id, number } = item ?? {}
   if (typeof kind !== 'string' || !Object.hasOwn(services, kind)) return false
-  return id === kind || (typeof id === 'string' && uuid.test(id) && Number.isSafeInteger(number) && number >= 2)
+  return id === kind || (typeof id === 'string' && uuid.test(id) && Number.isSafeInteger(number) && number >= 1)
 }
 
 function restore(dir) {
@@ -78,10 +78,9 @@ function load(dir) {
     paint(restored, item.tone)
     ids.add(id)
   }
-  for (const kind of Object.keys(services)) {
-    if (!ids.has(kind)) items.push({ id: kind, kind })
-  }
-  items.find(item => item.id === 'slack').workspace = workspaceName(read(dir, 'workspace.txt'))
+  if (!items.length) items.push(...Object.keys(services).map(kind => ({ id: kind, kind })))
+  const slack = items.find(item => item.id === 'slack')
+  if (slack) slack.workspace = workspaceName(read(dir, 'workspace.txt'))
   const active = ids.has(saved?.active) ? saved.active : items[0].id
   const { x, y, width, height } = saved?.bounds ?? {}
   const bounds = [x, y, width, height].every(Number.isSafeInteger) && width > 0 && height > 0
@@ -91,6 +90,9 @@ function load(dir) {
   if (Number.isSafeInteger(saved.pauseUntil) && saved.pauseUntil > now && saved.pauseUntil <= now + 4 * 3600000) {
     state.pauseUntil = saved.pauseUntil
   }
+  const removed = (Array.isArray(saved.removed) ? saved.removed : [])
+    .filter(id => typeof id === 'string' && (uuid.test(id) || Object.hasOwn(services, id)) && !items.some(item => item.id === id))
+  if (removed.length) state.removed = removed
   return state
 }
 
@@ -108,12 +110,29 @@ function add(state, kind, workspace) {
   if (state.items.length >= MAX_ACCOUNTS) return
   const name = kind === 'slack' ? workspaceName(workspace) : ''
   if (kind === 'slack' && workspace && !name) return
-  const taken = new Set(state.items.filter(s => s.kind === kind).map(s => s.number))
-  let number = 2
+  const taken = new Set(state.items.filter(s => s.kind === kind).map(s => s.number ?? 1))
+  let number = 1
   while (taken.has(number)) number++
   const item = { id: randomUUID(), kind, number, workspace: name }
   state.items.push(item)
   return item
+}
+
+function remove(state, id) {
+  const index = state.items.findIndex(item => item.id === id)
+  if (index < 0 || state.items.length === 1) return false
+  state.items.splice(index, 1)
+  state.removed = [...state.removed ?? [], id]
+  return true
+}
+
+// 削除したアカウントの保存領域を消す。ページを開いている間は消せないので、開く前に呼ぶ。
+function sweep(dir, state) {
+  if (!state.removed) return
+  for (const id of state.removed) fs.rmSync(path.join(dir, 'Partitions', id), { recursive: true, force: true })
+  if (state.removed.includes('slack')) fs.rmSync(path.join(dir, 'workspace.txt'), { force: true })
+  delete state.removed
+  save(dir, state)
 }
 
 function move(state, id, to) {
@@ -127,7 +146,7 @@ function move(state, id, to) {
 function label({ kind, number, name: custom }) {
   if (custom) return custom
   const name = services[kind].label
-  return number ? `${name} ${number}` : name
+  return number > 1 ? `${name} ${number}` : name
 }
 
-module.exports = { MAX_ACCOUNTS, load, save, add, move, label, rename, tones, paint, toneOf }
+module.exports = { MAX_ACCOUNTS, load, save, add, remove, sweep, move, label, rename, tones, paint, toneOf }
