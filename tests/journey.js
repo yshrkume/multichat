@@ -13,6 +13,7 @@ assert.equal(app.name, 'Multichat Verify')
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 const external = []
+let stalled = 0
 shell.openExternal = async url => { external.push(url) }
 const html = (body, headers) => new Response('<!doctype html><meta charset=utf-8>' + body, { headers: { 'Content-Type': 'text/html', ...headers } })
 app.on('session-created', created => {
@@ -24,11 +25,14 @@ app.on('session-created', created => {
     }
     // 本物と同じ COOP。別プロセスへ移るときに、動いている Worker のプロセスが使われる。
     if (site === 'test-two.slack.com') {
+      // 最初の1回は、本体へ移らずに止まる。
+      if (pass === 'first' && !stalled++) return html('')
       return html('<script>location.replace("https://app.slack.com/client/T2")</script>', { 'Cross-Origin-Opener-Policy': 'same-origin' })
     }
     if (site === 'app.slack.com') {
       return html('<title>general (Channel) - Team - Slack</title><script>window.worker = navigator.serviceWorker.register("/worker.js")</script>')
     }
+    if (site === 'frame.example') return html('<style>*{margin:0}button{width:300px;height:200px}</style><button>')
     const title = site === 'mail.google.com' ? 'Inbox (13) - Gmail' : '(7) Discord'
     return html('<title>' + title + '</title><h1>' + site + '</h1><a href="https://example.org/away">外部リンク</a>')
   })
@@ -69,7 +73,12 @@ dialog.showMessageBox = async (_win, options) => {
   messages.push(options)
   return { response: options.message.endsWith('ました') ? 1 : 0 }
 }
-dialog.showSaveDialog = async () => ({ filePath: transferFile })
+dialog.showSaveDialog = async () => {
+  // 誰でも読める古いファイルに上書きする。
+  fs.writeFileSync(transferFile, 'old')
+  fs.chmodSync(transferFile, 0o666)
+  return { filePath: transferFile }
+}
 dialog.showOpenDialog = async () => ({ filePaths: [transferFile] })
 require('./main')
 
@@ -213,7 +222,11 @@ async function run() {
   await until('select Gmail', async () => await selected() === 'gmail')
   await until('Gmail unread', () => js('document.querySelector("[data-id=gmail] .badge").innerText === "13"'))
   const gmail = services().find(w => w.getURL().startsWith('https://mail.google.com/'))
-  await gmail.executeJavaScript('document.querySelector("a").click()', true)
+  await gmail.executeJavaScript('document.querySelector("a").click()')
+  await delay(250)
+  assert.deepEqual(external, [])
+  await gmail.executeJavaScript('document.querySelector("a").focus()')
+  for (const type of ['keyDown', 'char', 'keyUp']) gmail.sendInputEvent({ type, keyCode: 'Enter' })
   await until('external browser handoff', () => external.includes('https://example.org/away'))
   assert.ok(gmail.getURL().startsWith('https://mail.google.com/'))
   await gmail.executeJavaScript('window.draft = "未送信"')
@@ -238,6 +251,64 @@ async function run() {
   await click('[data-id=gmail] .service')
   await until('return to Gmail', async () => await selected() === 'gmail')
   console.log('PASS draft retained on resume signal, logout badge cleared, shortcut')
+  // 別サイトの枠は、ページが操作されたときに1つだけ窓を開ける。空のままの窓は見せない。
+  await gmail.loadURL('https://mail.google.com/')
+  await gmail.executeJavaScript(`new Promise(resolve => {
+    const frame = document.createElement('iframe')
+    frame.style = 'position:fixed;left:0;top:0;width:300px;height:200px;border:0'
+    frame.src = 'https://frame.example/'
+    frame.onload = () => resolve(true)
+    document.body.append(frame)
+  })`)
+  await delay(5100) // 直前のキー入力を忘れるまで待つ。
+  external.length = 0
+  const frame = gmail.mainFrame.frames[0]
+  const popups = () => BrowserWindow.getAllWindows().filter(w => w !== win)
+  await frame.executeJavaScript('open("https://example.org/ad"); open("about:blank"); true')
+  await delay(250)
+  assert.deepEqual([external, popups()], [[], []])
+  // 通知のクリックはページへの入力にならない。
+  gmail.ipc.emit('notification-click', {})
+  await gmail.executeJavaScript('open("https://example.org/notice"); open("https://example.org/ad"); true')
+  await until('link from a notification', () => external.length)
+  assert.deepEqual(external.splice(0), ['https://example.org/notice'])
+  gmail.debugger.attach()
+  const press = async code => {
+    await frame.executeJavaScript(`document.querySelector('button').onclick = () => { ${code} }; true`)
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await gmail.debugger.sendCommand('Input.dispatchMouseEvent', { type, x: 100, y: 100, button: 'left', clickCount: 1 })
+    }
+  }
+  await frame.executeJavaScript('document.querySelector("button").onmousedown = () => { open("https://example.org/1") }; true')
+  await press('open("https://example.org/2")')
+  await until('one link per click', () => external.length)
+  await frame.executeJavaScript('document.querySelector("button").onmousedown = null; true')
+  await press('window.made = open("about:blank", "", "frame=no,alwaysOnTop=yes,width=500,height=400")')
+  await until('popup', () => popups().length)
+  await delay(250)
+  const [made] = popups()
+  assert.deepEqual([external, made.isVisible(), made.isAlwaysOnTop()], [['https://example.org/1'], false, false])
+  assert.notDeepEqual(made.getContentSize(), made.getSize())
+  await frame.executeJavaScript('made.location = "about:blank?1"; true')
+  await until('another blank page', () => made.webContents.getURL().endsWith('?1'))
+  await delay(250)
+  assert.ok(!made.isVisible())
+  await frame.executeJavaScript('made.location = "https://accounts.google.com/"; true')
+  await until('popup shown at a sign-in page', () => made.isVisible())
+  made.destroy()
+  gmail.debugger.detach()
+  win.focus()
+  console.log('PASS outside frames open one window per click, hidden while blank')
+  chatwork.ipc.emit('notification-click', {})
+  await chatwork.executeJavaScript('open("about:blank"); true')
+  await until('window of the page', () => popups().length)
+  await chatwork.executeJavaScript('window.close()').catch(() => {})
+  await until('page that closed itself', () => chatwork.isDestroyed() && !popups().length && services().some(w => w.getURL().includes('chatwork')))
+  await click('[data-id=chatwork] .service')
+  await until('select reopened page', async () => await selected() === 'chatwork')
+  await click('[data-id=gmail] .service')
+  await until('return to Gmail', async () => await selected() === 'gmail')
+  console.log('PASS a page that closes itself comes back')
   const server = http.createServer()
   let socket
   server.on('upgrade', (request, client) => {
@@ -324,6 +395,8 @@ async function run() {
   await until('add Slack', async () => (await ids()).length === 7 && services().length === 7)
   const secondSlack = services().find(w => w !== slack && w.getURL().includes('slack.com'))
   await until('Slack client', () => secondSlack.getURL().endsWith('/client/T2') && !secondSlack.isLoading())
+  assert.equal(stalled, 2)
+  console.log('PASS stalled Slack entry page reloads by itself')
   await secondSlack.executeJavaScript('worker.then(() => navigator.serviceWorker.ready).then(() => true)')
   const capture = async (name, width) => {
     await delay(220)

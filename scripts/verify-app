@@ -17,6 +17,16 @@ mkdir -p "$out"
 echo "$out"
 "$tmp/release/run" build --verify >"$out/build.log" 2>&1
 binary="$tmp/release/dist/Multichat Verify.app/Contents/MacOS/Multichat Verify"
+mkdir "$tmp/refused"
+for switch in --remote-debugging-port=0 " --remote-debugging-port=0"; do
+  if "$binary" "$switch" "$tmp/refused" "$out" first >>"$out/refused.log" 2>&1; then
+    echo "verify: a launch with a Chromium switch was not refused" >&2
+    exit 1
+  fi
+done
+if [ -n "$(ls -A "$tmp/refused")" ]; then echo "verify: the refused launch opened the profile" >&2; exit 1; fi
+if grep -q "DevTools listening" "$out/refused.log"; then echo "verify: the refused launch opened DevTools" >&2; exit 1; fi
+echo "PASS launch with a Chromium switch is refused"
 for pass in first restore export receive reopen; do
   case $pass in receive|reopen) profile=$tmp/other ;; *) profile=$tmp/profile ;; esac
   "$binary" "$profile" "$out" "$pass" >"$out/$pass.log" 2>&1

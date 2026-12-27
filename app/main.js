@@ -8,6 +8,11 @@ const { load, save, add, move, label, rename, tones, paint, toneOf } = require('
 const notifications = require('./notifications')
 const { newCode, seal, unseal, pack, unpack, rollback, interrupted } = require('./transfer')
 
+// Chromium の起動オプションで、外から画面を操作したり通信を記録したりできる。配布版では一つも受け付けない。
+// Chromium は前後の空白を除いて読むので、オプションの形を探さず、文字か / で始まる引数だけを通す。
+if (app.isPackaged && process.argv.slice(1).some(arg => !/^[\w/]/.test(arg))) process.exit(1)
+delete process.env.SSLKEYLOGFILE
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'multichat', privileges: { standard: true, secure: true } }
 ])
@@ -237,25 +242,70 @@ function itemMenu(id) {
   ]).popup({ window: win })
 }
 
+// アドレスのない窓。開いた側が中身を書ける。
+const isBlank = wc => !/^https?:/.test(wc.getURL())
+
+function openPopup(service, opener, { webContents: wc, width, height, x, y, webPreferences }) {
+  // 大きさと位置のほかは、ページに選ばせない。
+  const popup = new BrowserWindow({ webContents: wc, width, height, x, y, webPreferences, parent: win, show: false })
+  wireLinks(service, wc)
+  // 別サイトの枠が作った空の窓には、偽のログイン画面も書ける。行き先が決まるまで見せない。
+  const expire = setTimeout(() => popup.destroy(), 10000)
+  popup.once('closed', () => clearTimeout(expire))
+  const reveal = () => {
+    if (isBlank(wc) && wc.mainFrame.origin !== opener.mainFrame.origin) return popup.hide()
+    clearTimeout(expire)
+    if (!popup.isVisible()) popup.show()
+  }
+  wc.on('did-navigate', reveal)
+  reveal()
+  return wc
+}
+
 function wireLinks(service, wc) {
   const main = service.view.webContents
+  // 新しい窓やブラウザーは、直前のクリックかキー入力1回につき1つだけ開く。
+  let input = 0
+  let touched = 0
+  const touch = () => { touched = Date.now() }
+  const use = () => {
+    const recent = Date.now() - touched < 5000
+    touched = 0
+    return recent
+  }
+  // input-event は枠の中のクリックを知らせない。読み上げ機能からの操作は、どちらのイベントにもならず、preload が知らせる。
+  wc.on('before-mouse-event', (_event, { type }) => {
+    if (type === 'mouseDown') touched = input = Date.now()
+  })
+  wc.on('before-input-event', (_event, { type }) => {
+    if (type === 'keyDown') touched = input = Date.now()
+  })
+  if (wc === main) {
+    wc.ipc.on('click', () => { if (Date.now() - input > 5000) touch() })
+    wc.ipc.on('notification-click', touch)
+  }
+  // クリックで開いた窓は、最初の行き先がブラウザーでもよい。
+  let opened = wc === main ? 0 : Date.now()
   function route(url, popup) {
     const action = navigation(service.kind, main.getURL(), url, popup)
-    if (action === 'external') shell.openExternal(url).catch(() => {})
+    if (action === 'external') {
+      if (popup || Date.now() - opened < 5000 || use()) shell.openExternal(url).catch(() => {})
+      opened = 0
+    }
     if (action === 'return') main.loadURL(url).catch(() => {})
     return action === 'allow'
   }
   wc.setWindowOpenHandler(({ url }) => {
-    if (!route(url, true)) return { action: 'deny' }
-    return { action: 'allow', overrideBrowserWindowOptions: {
-      parent: win, webPreferences: { session: main.session, sandbox: true, contextIsolation: true }
-    } }
+    if (!use() || !route(url, true)) return { action: 'deny' }
+    return {
+      action: 'allow', createWindow: options => openPopup(service, wc, options),
+      overrideBrowserWindowOptions: { webPreferences: { session: main.session, sandbox: true, contextIsolation: true } }
+    }
   })
-  wc.on('did-create-window', child => wireLinks(service, child.webContents))
   const navigate = event => {
     if (route(event.url, false)) return
     event.preventDefault()
-    if (wc !== main && ['', 'about:blank'].includes(wc.getURL())) wc.close()
+    if (wc !== main && isBlank(wc)) wc.close()
   }
   wc.on('will-navigate', navigate)
   wc.on('will-redirect', event => {
@@ -283,10 +333,9 @@ function retry(service) {
   publish()
 }
 
-function openService(item) {
-  const { kind, id } = item
-  const { origin } = services[kind]
-  const ses = partitionOf(id)
+function openSession(item) {
+  const { origin } = services[item.kind]
+  const ses = partitionOf(item.id)
   const permit = (permission, source) =>
     !(permission === 'notifications' && muted(item)) && allowed(origin, permission, source)
   ses.setPermissionCheckHandler((_wc, permission, source) => permit(permission, source))
@@ -295,10 +344,15 @@ function openService(item) {
     callback(permit(permission, source))
   })
   ses.setDisplayMediaRequestHandler((_request, callback) => callback(null), { useSystemPicker: true })
-  notifications(ses, origin, () => select(id), () => muted(item))
+  notifications(ses, origin, () => select(item.id), () => muted(item))
+}
 
+function openService(item) {
+  const { kind, id } = item
+  const { origin } = services[kind]
+  if (!views.has(id)) openSession(item)
   const view = new WebContentsView({ webPreferences: {
-    session: ses, preload: path.join(__dirname, 'service-preload.js'),
+    session: partitionOf(id), preload: path.join(__dirname, 'service-preload.js'),
     sandbox: true, contextIsolation: true, focusOnNavigation: false
   } })
   const service = { ...item, view, unread: null, status: '読み込み中', failures: 0 }
@@ -307,6 +361,20 @@ function openService(item) {
   win.contentView.addChildView(view)
   const wc = view.webContents
   wireLinks(service, wc)
+  // ページは window.close() で自分を閉じられる。
+  wc.once('destroyed', () => {
+    if (quitting || win.isDestroyed()) return
+    clearTimeout(service.retry)
+    clearTimeout(stalled)
+    win.contentView.removeChildView(view)
+    openService(item)
+    layout()
+    if (state.active === id) {
+      views.get(id).view.setVisible(true)
+      round(views.get(id).view, 8)
+    }
+    publish()
+  })
   wc.ipc.on('service', event => { event.returnValue = { kind, id, mute: muteSetting(item) } })
   wc.on('unresponsive', () => {
     service.status = '応答なし'
@@ -357,18 +425,38 @@ function openService(item) {
     publish()
   })
   wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-    if (isMainFrame && code !== -3) retry(service)
+    if (!isMainFrame) return
+    leaving = false
+    if (code !== -3) retry(service)
   })
   wc.on('render-process-gone', () => retry(service))
+  // Slack の入口のページは本体へ移るだけで、題名がない。まれにそこで止まり、白いまま残る。ログイン画面には題名がある。
+  let titled = false
+  let leaving = false
+  let stalled
+  wc.on('page-title-updated', (_event, _title, explicit) => {
+    if (explicit) titled = true
+  })
+  wc.on('did-start-navigation', event => {
+    if (!event.isMainFrame || event.isSameDocument) return
+    clearTimeout(stalled)
+    leaving = true
+  })
   wc.on('did-navigate', () => {
+    titled = false
+    leaving = false
     service.unread = null
     publish()
   })
-  wc.on('did-finish-load', () => {
-    if (service.retry) return
+  const loaded = () => {
     service.failures = 0
     service.status = ''
     publish()
+  }
+  wc.on('did-finish-load', () => {
+    if (service.retry) return
+    if (titled || leaving || !service.workspace || wc.getURL() !== startURL(service)) return loaded()
+    stalled = setTimeout(() => titled ? loaded() : retry(service), 5000)
   })
   reload(service)
 }
@@ -474,7 +562,11 @@ async function saveExport(payload) {
   if (!filePath) return
   const code = newCode()
   try {
-    fs.writeFileSync(filePath, seal(payload, code), { mode: 0o600 })
+    const sealed = seal(payload, code)
+    // 選んだファイルのほかを作ると、macOS がフォルダへの許可を求める。上書きでは元の権限が残るので、中身より先に絞る。
+    fs.writeFileSync(filePath, '')
+    fs.chmodSync(filePath, 0o600)
+    fs.writeFileSync(filePath, sealed)
   } catch {
     return dialog.showErrorBox('ログインを書き出せません', '保存場所と空き容量を確認してください。')
   }

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { load, save, add, move, label, paint, toneOf } = require('../app/state')
+const { MAX_ACCOUNTS, load, save, add, move, label, paint, toneOf } = require('../app/state')
 const { startURL, navigation, allowed } = require('../app/services')
 
 function profile(t) {
@@ -109,6 +109,20 @@ test('7件の名前とミュート、背景色を破損後も復元し、別ア�
     rename(restored.items[6], '')
     assert.equal(label(restored.items[6]), 'Gmail 2')
   }
+})
+
+test('取り込める数を超えるアカウントは追加しない', t => {
+  const dir = profile(t)
+  const state = load(dir)
+  while (add(state, 'gmail')) {}
+  assert.equal(state.items.length, MAX_ACCOUNTS)
+})
+
+test('番号は、使っていない最小のものを付ける', t => {
+  const state = load(profile(t))
+  add(state, 'gmail').number = Number.MAX_SAFE_INTEGER
+  assert.equal(add(state, 'gmail').number, 2)
+  assert.equal(add(state, 'gmail').number, 3)
 })
 
 test('背景は2つ目のアカウントを黒にし、選んだ色だけを個別に残す', t => {

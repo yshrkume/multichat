@@ -43,7 +43,7 @@ Without Homebrew, download the ZIP from the [latest release](https://github.com/
 
 Multichat does not update itself. To update, run `brew update && brew upgrade --cask yshrkume/multichat/multichat`. If Multichat is open, Homebrew quits it and opens the new version.
 
-To remove it, run `brew uninstall --cask yshrkume/multichat/multichat`. Add `--zap` to delete your sign-ins and settings too.
+To remove it, run `brew uninstall --cask yshrkume/multichat/multichat`. Add `--zap` to move your sign-ins and settings to Trash too. They stay readable there until you empty it.
 
 ## How it compares with Ferdium
 
@@ -68,7 +68,7 @@ cd multichat
 npx electron@$(node -p 'require("./release/electron.json").version') app --user-data-dir="$HOME/multichat-dev"
 ```
 
-`--user-data-dir` keeps this copy apart from an installed Multichat. Delete that folder to remove its sign-ins.
+`--user-data-dir` keeps this copy apart from an installed Multichat. Delete that folder to remove its sign-ins. Unlike the released app, this copy stores cookies unencrypted, so use test accounts.
 
 To build an app for `/Applications`, you need macOS 27 and a Developer ID Application certificate. Follow the [release guide](docs/release.md) (Japanese).
 

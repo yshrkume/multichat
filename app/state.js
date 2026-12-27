@@ -5,6 +5,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { services, workspaceName } = require('./services')
 
+const MAX_ACCOUNTS = 50
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 function read(dir, file) {
@@ -104,9 +105,12 @@ function save(dir, state) {
 
 function add(state, kind, workspace) {
   if (typeof kind !== 'string' || !Object.hasOwn(services, kind)) return
+  if (state.items.length >= MAX_ACCOUNTS) return
   const name = kind === 'slack' ? workspaceName(workspace) : ''
   if (kind === 'slack' && workspace && !name) return
-  const number = 1 + Math.max(...state.items.filter(s => s.kind === kind).map(s => s.number ?? 1))
+  const taken = new Set(state.items.filter(s => s.kind === kind).map(s => s.number))
+  let number = 2
+  while (taken.has(number)) number++
   const item = { id: randomUUID(), kind, number, workspace: name }
   state.items.push(item)
   return item
@@ -126,4 +130,4 @@ function label({ kind, number, name: custom }) {
   return number ? `${name} ${number}` : name
 }
 
-module.exports = { load, save, add, move, label, rename, tones, paint, toneOf }
+module.exports = { MAX_ACCOUNTS, load, save, add, move, label, rename, tones, paint, toneOf }
