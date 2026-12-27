@@ -296,6 +296,9 @@ if (self.origin === origin) {
 }
 
 if (self === top) {
+  window.addEventListener('click', event => {
+    if (event.isTrusted) ipcRenderer.send('click')
+  }, true)
   function resume() {
     recoveryUntil = Date.now() + 30000
     if (disconnected) verifyConnection()

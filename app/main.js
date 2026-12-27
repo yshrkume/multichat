@@ -9,7 +9,9 @@ const notifications = require('./notifications')
 const { newCode, seal, unseal, pack, unpack, rollback, interrupted } = require('./transfer')
 
 // Chromium の起動オプションで、外から画面を操作したり通信を記録したりできる。配布版では一つも受け付けない。
-if (app.isPackaged && process.argv.slice(1).some(arg => arg.startsWith('-'))) process.exit(1)
+// Chromium は前後の空白を除いて読むので、オプションの形を探さず、文字か / で始まる引数だけを通す。
+if (app.isPackaged && process.argv.slice(1).some(arg => !/^[\w/]/.test(arg))) process.exit(1)
+delete process.env.SSLKEYLOGFILE
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'multichat', privileges: { standard: true, secure: true } }
@@ -240,6 +242,9 @@ function itemMenu(id) {
   ]).popup({ window: win })
 }
 
+// アドレスのない窓。開いた側が中身を書ける。
+const isBlank = wc => !/^https?:/.test(wc.getURL())
+
 function openPopup(service, opener, { webContents: wc, width, height, x, y, webPreferences }) {
   // 大きさと位置のほかは、ページに選ばせない。
   const popup = new BrowserWindow({ webContents: wc, width, height, x, y, webPreferences, parent: win, show: false })
@@ -248,8 +253,7 @@ function openPopup(service, opener, { webContents: wc, width, height, x, y, webP
   const expire = setTimeout(() => popup.destroy(), 10000)
   popup.once('closed', () => clearTimeout(expire))
   const reveal = () => {
-    const blank = ['', 'about:blank'].includes(wc.getURL())
-    if (blank && wc.mainFrame.origin !== opener.mainFrame.origin) return popup.hide()
+    if (isBlank(wc) && wc.mainFrame.origin !== opener.mainFrame.origin) return popup.hide()
     clearTimeout(expire)
     if (!popup.isVisible()) popup.show()
   }
@@ -260,24 +264,35 @@ function openPopup(service, opener, { webContents: wc, width, height, x, y, webP
 
 function wireLinks(service, wc) {
   const main = service.view.webContents
+  // 新しい窓やブラウザーは、直前のクリックかキー入力1回につき1つだけ開く。
+  let touched = 0
+  const touch = () => { touched = Date.now() }
+  const use = () => {
+    const recent = Date.now() - touched < 5000
+    touched = 0
+    return recent
+  }
+  // input-event は枠の中のクリックを知らせない。読み上げ機能からの操作は、どちらのイベントにもならず、preload が知らせる。
+  wc.on('before-mouse-event', (_event, { type }) => {
+    if (type === 'mouseDown' || type === 'mouseUp') touch()
+  })
+  wc.on('before-input-event', (_event, { type }) => {
+    if (type === 'keyDown') touch()
+  })
+  if (wc === main) wc.ipc.on('click', touch)
+  // クリックで開いた窓は、最初の行き先がブラウザーでもよい。
+  let opened = wc !== main
   function route(url, popup) {
     const action = navigation(service.kind, main.getURL(), url, popup)
-    if (action === 'external') shell.openExternal(url).catch(() => {})
+    if (action === 'external') {
+      if (popup || opened || use()) shell.openExternal(url).catch(() => {})
+      opened = false
+    }
     if (action === 'return') main.loadURL(url).catch(() => {})
     return action === 'allow'
   }
-  // 新しい窓やブラウザーは、直前のクリックかキー入力1回につき1つだけ開く。input-event は枠の中のクリックを知らせない。
-  let touched = 0
-  wc.on('before-mouse-event', (_event, { type }) => {
-    if (type === 'mouseDown' || type === 'mouseUp') touched = Date.now()
-  })
-  wc.on('before-input-event', (_event, { type }) => {
-    if (type === 'keyDown') touched = Date.now()
-  })
   wc.setWindowOpenHandler(({ url }) => {
-    if (Date.now() - touched > 5000) return { action: 'deny' }
-    touched = 0
-    if (!route(url, true)) return { action: 'deny' }
+    if (!use() || !route(url, true)) return { action: 'deny' }
     return {
       action: 'allow', createWindow: options => openPopup(service, wc, options),
       overrideBrowserWindowOptions: { webPreferences: { session: main.session, sandbox: true, contextIsolation: true } }
@@ -286,7 +301,7 @@ function wireLinks(service, wc) {
   const navigate = event => {
     if (route(event.url, false)) return
     event.preventDefault()
-    if (wc !== main && ['', 'about:blank'].includes(wc.getURL())) wc.close()
+    if (wc !== main && isBlank(wc)) wc.close()
   }
   wc.on('will-navigate', navigate)
   wc.on('will-redirect', event => {
@@ -406,20 +421,26 @@ function openService(item) {
     publish()
   })
   wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-    if (isMainFrame && code !== -3) retry(service)
+    if (!isMainFrame) return
+    leaving = false
+    if (code !== -3) retry(service)
   })
   wc.on('render-process-gone', () => retry(service))
   // Slack の入口のページは本体へ移るだけで、題名がない。まれにそこで止まり、白いまま残る。ログイン画面には題名がある。
   let titled = false
+  let leaving = false
   let stalled
   wc.on('page-title-updated', (_event, _title, explicit) => {
     if (explicit) titled = true
   })
   wc.on('did-start-navigation', event => {
-    if (event.isMainFrame && !event.isSameDocument) clearTimeout(stalled)
+    if (!event.isMainFrame || event.isSameDocument) return
+    clearTimeout(stalled)
+    leaving = true
   })
   wc.on('did-navigate', () => {
     titled = false
+    leaving = false
     service.unread = null
     publish()
   })
@@ -430,7 +451,7 @@ function openService(item) {
   }
   wc.on('did-finish-load', () => {
     if (service.retry) return
-    if (titled || !service.workspace || wc.getURL() !== startURL(service)) return loaded()
+    if (titled || leaving || !service.workspace || wc.getURL() !== startURL(service)) return loaded()
     stalled = setTimeout(() => titled ? loaded() : retry(service), 5000)
   })
   reload(service)
