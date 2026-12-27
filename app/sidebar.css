@@ -205,8 +205,9 @@ dialog {
 }
 dialog::backdrop { background: #10142038; }
 label { display: block; font-size: 12px; margin: 14px 0 5px; }
-.domain, select, #name, .actions button { border: 1px solid var(--line); border-radius: 7px; }
+.domain, select, #name, #code, .actions button { border: 1px solid var(--line); border-radius: 7px; }
 input, select { width: 100%; min-width: 0; }
+#transfer p { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
 #suffix { color: var(--muted); padding-right: 7px; font-size: 12px; }
 .actions { justify-content: flex-end; gap: 6px; margin-top: 18px; }
 .actions [type=submit], .actions [type=submit]:hover {

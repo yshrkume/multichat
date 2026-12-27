@@ -1,7 +1,7 @@
 'use strict'
 
 // Only packaged in a temporary verification build. Never load an account or contact a service.
-const { app, BrowserWindow, webContents, shell, powerMonitor, session, Menu, nativeTheme } = require('electron')
+const { app, BrowserWindow, webContents, shell, powerMonitor, session, Menu, nativeTheme, dialog } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -49,6 +49,18 @@ if (pass === 'restore') {
   })
   app.whenReady = () => ready
 }
+// 開き直しは次の回が担う。保存先の選択と案内は、画面の代わりに答える。
+const transferFile = path.join(evidence, 'login.multichat')
+const codeFile = path.join(evidence, 'code.txt')
+const messages = []
+app.relaunch = () => {}
+shell.trashItem = async old => fs.rmSync(old, { recursive: true })
+dialog.showMessageBox = async (_win, options) => {
+  messages.push(options)
+  return { response: options.buttons.length - 1 && options.message.endsWith('ました') ? 1 : 0 }
+}
+dialog.showSaveDialog = async () => ({ filePath: transferFile })
+dialog.showOpenDialog = async () => ({ filePaths: [transferFile] })
 require('./main')
 
 async function until(name, test, timeout = 12000) {
@@ -70,7 +82,7 @@ async function run() {
   const selected = () => js('document.querySelector("[aria-current=true]")?.closest("li").dataset.id')
   const ids = () => js('Array.from(document.querySelectorAll("li"), row => row.dataset.id)')
   await until('sidebar', () => sidebar.getURL().endsWith('/sidebar.html') && !sidebar.isLoading())
-  const count = pass === 'first' ? 5 : 7
+  const count = ['first', 'receive'].includes(pass) ? 5 : 7
   await until('services', async () => (await ids()).length === count && services().length === count)
   assert.equal(new Set(services().map(w => w.session)).size, count)
   assert.equal(new Set(services().map(w => w.getOSProcessId())).size, count)
@@ -109,6 +121,54 @@ async function run() {
     await until('Slack page hooks', () => js('document.querySelector("li:last-child .badge").innerText === "5"'))
     console.log('PASS Slack reports through a renderer its worker started')
     console.log('PASS restored order, selection and isolated accounts')
+    await session.fromPartition('persist:' + order[4]).cookies.set({
+      url: 'https://mail.google.com/', name: 'sid', value: 'second', secure: true, httpOnly: true, expirationDate: 4e9
+    })
+    const messenger = services().find(w => w.getURL().startsWith('https://www.facebook.com/'))
+    await messenger.executeJavaScript('localStorage.setItem("device", "yes")')
+    command('ログインを別の Mac へ書き出す…')
+    await new Promise(() => {})
+  }
+  if (pass === 'export') {
+    await until('exported', () => messages.length)
+    assert.equal(messages[0].message, 'ログインを書き出しました')
+    fs.writeFileSync(codeFile, /コード: (\S+)/.exec(messages[0].detail)[1])
+    assert.equal(fs.statSync(transferFile).mode & 0o777, 0o600)
+    assert.ok(!fs.readFileSync(transferFile).includes('second'))
+    assert.ok(!fs.existsSync(path.join(profile, 'transfer.pending')))
+    console.log('PASS exported every sign-in to one encrypted file')
+    return
+  }
+  if (pass === 'receive') {
+    command('別の Mac のログインを取り込む…')
+    await until('code dialog', () => js('document.querySelector("#transfer").open'))
+    const enter = async code => {
+      await js('document.querySelector("#code").value = ' + JSON.stringify(code) + '; document.querySelector("#code").dispatchEvent(new Event("input"))')
+      await click('#transfer [type=submit]')
+    }
+    await enter('WRONG-WRONG-WRONG-WRONG')
+    await until('wrong code', () => js('document.querySelector("#code").validationMessage.includes("コードが違う")'))
+    const image = await sidebar.capturePage({ x: 0, y: 0, width: 232, height: 600 })
+    fs.writeFileSync(path.join(evidence, 'transfer.png'), image.toPNG())
+    console.log('PASS refused a wrong code')
+    await enter(fs.readFileSync(codeFile, 'utf8').toLowerCase())
+    await new Promise(() => {})
+  }
+  if (pass === 'import') {
+    await until('imported', () => messages.length)
+    assert.equal(messages[0].message, 'ログインを取り込みました')
+    assert.ok(!messages[0].detail.includes('移せません'))
+    const order = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))
+    assert.deepEqual(await ids(), order)
+    const jar = id => session.fromPartition('persist:' + id).cookies.get({ name: 'sid' })
+    const [cookie] = await jar(order[4])
+    assert.deepEqual([cookie.value, cookie.hostOnly, cookie.httpOnly, cookie.secure], ['second', true, true, true])
+    assert.deepEqual(await jar('gmail'), [])
+    const page = site => services().find(w => w.getURL().startsWith(site))
+    await until('pages', () => page('https://discord.com/') && page('https://www.facebook.com/'))
+    assert.equal(await page('https://discord.com/').executeJavaScript('localStorage.saved'), 'yes')
+    assert.equal(await page('https://www.facebook.com/').executeJavaScript('localStorage.getItem("device")'), null)
+    console.log('PASS signed in on the other Mac, Messenger key left behind')
     return
   }
   const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))

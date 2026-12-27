@@ -1,7 +1,7 @@
 {
   "name": "multichat",
   "productName": "Multichat",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "private": true,
   "main": "main.js"
 }

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/profile" "$tmp/release"
+mkdir "$tmp/profile" "$tmp/other" "$tmp/release"
 cp -R app "$tmp/"
 cp tests/journey.js "$tmp/app/"
 node -e "const file = process.argv[1]; const pkg = require(file); pkg.main = 'journey.js'; require('node:fs').writeFileSync(file, JSON.stringify(pkg))" "$tmp/app/package.json"
@@ -17,7 +17,8 @@ mkdir -p "$out"
 echo "$out"
 "$tmp/release/run" build --verify >"$out/build.log" 2>&1
 binary="$tmp/release/dist/Multichat Verify.app/Contents/MacOS/Multichat Verify"
-for pass in first restore; do
-  "$binary" "$tmp/profile" "$out" "$pass" >"$out/$pass.log" 2>&1
+for pass in first restore export receive import; do
+  case $pass in receive|import) profile=$tmp/other ;; *) profile=$tmp/profile ;; esac
+  "$binary" "$profile" "$out" "$pass" >"$out/$pass.log" 2>&1
   grep "^PASS" "$out/$pass.log"
 done

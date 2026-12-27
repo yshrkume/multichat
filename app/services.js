@@ -1,8 +1,10 @@
 'use strict'
 
+// storage: ログインを Cookie だけでなく localStorage にも置くサービス。
+// Messenger は端末ごとの暗号鍵を持つので、Cookie だけを移し、鍵は新しい Mac で作らせる。
 const services = {
   slack: {
-    label: 'Slack', origin: 'https://app.slack.com',
+    label: 'Slack', origin: 'https://app.slack.com', storage: true,
     login: /^https:\/\/(?:[a-z0-9-]+\.)?slack\.com\//,
     files: 'https://files.slack.com'
   },
@@ -14,7 +16,7 @@ const services = {
     label: 'Chatwork', origin: 'https://www.chatwork.com',
     login: /^https:\/\/auth\.chatwork\.com\//
   },
-  discord: { label: 'Discord', origin: 'https://discord.com', path: '/app' },
+  discord: { label: 'Discord', origin: 'https://discord.com', path: '/app', storage: true },
   messenger: { label: 'Messenger', origin: 'https://www.facebook.com', path: '/messages/' }
 }
 

@@ -5,7 +5,7 @@ const settings = find('#settings')
 const search = find('#search')
 const kind = find('#kind')
 const workspace = find('#workspace')
-const { action, onState, onSearch, onRename } = window.sidebar
+const { action, onState, onSearch, onRename, onCode } = window.sidebar
 let items = []
 let active
 let drawer = false
@@ -55,6 +55,24 @@ find('#dismiss').onclick = () => settings.close()
 settings.onclose = close
 dialog.onclose = close
 onRename(id => opened(() => configure(id)))
+
+const transfer = find('#transfer')
+const code = find('#code')
+code.oninput = () => code.setCustomValidity('')
+transfer.querySelector('[type=button]').onclick = () => transfer.close()
+transfer.onclose = () => {
+  code.value = ''
+  close()
+}
+transfer.querySelector('form').onsubmit = event => {
+  event.preventDefault()
+  action({ type: 'import', code: code.value })
+}
+onCode(error => opened(() => {
+  if (!transfer.open) transfer.showModal()
+  code.setCustomValidity(error)
+  if (error) code.reportValidity()
+}))
 
 function makeRow({ id, kind }) {
   const row = find('#row').content.firstElementChild.cloneNode(true)
