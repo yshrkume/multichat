@@ -150,6 +150,8 @@ async function run() {
   await until('shortcut', async () => await selected() === 'chatwork')
   const chatwork = services().find(w => w.getURL().includes('chatwork'))
   chatwork.sendInputEvent({ type: 'keyDown', keyCode: 'Left', modifiers: ['meta', 'alt', 'shift'] })
+  await delay(250)
+  assert.equal(await selected(), 'chatwork')
   chatwork.sendInputEvent({ type: 'keyDown', keyCode: 'Left', modifiers: ['meta', 'alt'] })
   await until('previous service', async () => await selected() === 'gmail')
   gmail.sendInputEvent({ type: 'keyDown', keyCode: 'Right', modifiers: ['meta', 'alt'] })
