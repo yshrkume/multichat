@@ -167,7 +167,9 @@ function menu() {
       { type: 'separator' },
       { label: '選択中のサービスの設定…', click: () => itemMenu(state.active) },
       { label: '前のサービス', accelerator: 'Cmd+Shift+[', click: () => step(-1) },
+      { label: '前のサービス', accelerator: 'Cmd+Alt+Left', visible: false, click: () => step(-1) },
       { label: '次のサービス', accelerator: 'Cmd+Shift+]', click: () => step(1) },
+      { label: '次のサービス', accelerator: 'Cmd+Alt+Right', visible: false, click: () => step(1) },
       { label: '戻る', accelerator: 'Cmd+[', click: () => history().goBack() },
       { label: '進む', accelerator: 'Cmd+]', click: () => history().goForward() },
       { label: '開始ページを開く', click: () => reload(views.get(state.active), true) },
@@ -312,8 +314,12 @@ function openService(item) {
     publish()
   })
   wc.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.alt || input.isComposing) return
-    if (input.control && !input.meta && input.key === 'Tab') {
+    if (input.type !== 'keyDown' || input.isComposing) return
+    if (input.alt) {
+      if (!input.meta || input.control || input.shift || !/^Arrow(Left|Right)$/.test(input.key)) return
+      event.preventDefault()
+      step(input.key === 'ArrowLeft' ? -1 : 1)
+    } else if (input.control && !input.meta && input.key === 'Tab') {
       event.preventDefault()
       step(input.shift ? -1 : 1)
     } else if (input.meta && !input.control && !input.shift && /^[1-9]$/.test(input.key)) {

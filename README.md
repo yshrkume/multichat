@@ -76,7 +76,8 @@ To build an app for `/Applications`, you need macOS 27 and a Developer ID Applic
 
 | To do this | Use |
 |---|---|
-| Open a service | ⌘1 to ⌘9, or ⌃Tab |
+| Open a service | ⌘1 to ⌘9 |
+| Go to the next or previous service | ⌥⌘→ or ⌥⌘←. ⌃Tab and ⌃⇧Tab also work. |
 | Find a service by name | ⌥⌘K |
 | Reload the page | ⌘R |
 | Add an account | **＋** at the bottom of the sidebar |
