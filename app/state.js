@@ -91,7 +91,7 @@ function load(dir) {
     state.pauseUntil = saved.pauseUntil
   }
   const removed = (Array.isArray(saved.removed) ? saved.removed : [])
-    .filter(id => (uuid.test(id) || Object.hasOwn(services, id)) && !items.some(item => item.id === id))
+    .filter(id => typeof id === 'string' && (uuid.test(id) || Object.hasOwn(services, id)) && !items.some(item => item.id === id))
   if (removed.length) state.removed = removed
   return state
 }
@@ -130,6 +130,7 @@ function remove(state, id) {
 function sweep(dir, state) {
   if (!state.removed) return
   for (const id of state.removed) fs.rmSync(path.join(dir, 'Partitions', id), { recursive: true, force: true })
+  if (state.removed.includes('slack')) fs.rmSync(path.join(dir, 'workspace.txt'), { force: true })
   delete state.removed
   save(dir, state)
 }

@@ -30,6 +30,7 @@ let win
 let drawer = false
 let state
 let quitting = false
+let removals = Promise.resolve()
 let sidebarReady = false
 let saveTimer
 let pauseTimer
@@ -296,11 +297,11 @@ async function removeAccount(item) {
     if (popup !== win && popup.webContents.session === ses) popup.destroy()
   }
   // 閉じる前に消すと、ページがログインを書き戻す。消し残しは、次に開いたときに保存領域ごと消す。
-  await new Promise(resolve => {
+  const cleared = new Promise(resolve => {
     wc.once('destroyed', resolve)
     wc.close()
-  })
-  await ses.clearData().catch(() => {})
+  }).then(() => ses.clearData()).catch(() => {})
+  removals = Promise.all([removals, cleared])
 }
 
 // アドレスのない窓。開いた側が中身を書ける。
@@ -652,6 +653,10 @@ async function transfer() {
     app.exit(1)
     await new Promise(() => {})
   }
+  // 取り込むと前の保存領域はゴミ箱へ移るので、その前に消す。
+  try {
+    sweep(dir, load(dir))
+  } catch {} // 次に開いたときにもう一度消す。
   const sealed = fs.existsSync(pending) && fs.readFileSync(pending)
   fs.rmSync(pending, { force: true })
   if (undone) return tell('ログインの取り込みを取り消しました', '途中で止まったので、前のログインと並び順に戻しました。空き容量と、ゴミ箱を使えるかを確かめて、もう一度試してください。')
@@ -679,9 +684,6 @@ async function transfer() {
 async function start() {
   const finish = await transfer()
   state = load(dir)
-  try {
-    sweep(dir, state)
-  } catch {} // 次に開いたときにもう一度消す。
   const bounds = state.bounds
   const visible = bounds && screen.getAllDisplays().some(({ workArea: area }) =>
     bounds.x + bounds.width > area.x + 100 && bounds.x < area.x + area.width - 100 &&
@@ -727,12 +729,12 @@ async function start() {
     }
     // Discord は閉じる直前にログインを書き戻す。応答しないページは待ち続けない。
     setTimeout(finish, 2000)
-    Promise.all(Array.from(views.values(), ({ view: { webContents: wc } }) => new Promise(resolve => {
+    Promise.all([removals, ...Array.from(views.values(), ({ view: { webContents: wc } }) => new Promise(resolve => {
       if (wc.isDestroyed()) return resolve()
       wc.once('destroyed', resolve)
       wc.on('will-prevent-unload', event => event.preventDefault())
       wc.close({ waitForBeforeUnload: true })
-    }))).then(finish)
+    }))]).then(finish)
   })
   app.on('activate', showWindow)
   // システム設定の「ログイン項目」でも切り替えられるので、戻ってきたら読み直す。

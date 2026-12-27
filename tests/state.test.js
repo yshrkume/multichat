@@ -50,6 +50,7 @@ test('削除したアカウントは開き直しても戻らず、その保存�
   const dir = profile(t)
   const state = load(dir)
   const second = add(state, 'gmail')
+  fs.writeFileSync(path.join(dir, 'workspace.txt'), 'my-team')
   const folders = ['slack', 'gmail', second.id].map(id => path.join(dir, 'Partitions', id))
   for (const folder of folders) fs.mkdirSync(folder, { recursive: true })
   assert.ok(remove(state, 'gmail'))
@@ -60,6 +61,7 @@ test('削除したアカウントは開き直しても戻らず、その保存�
   assert.deepEqual(restored.items.map(label), ['Chatwork', 'Discord', 'Messenger', 'Gmail 2'])
   sweep(dir, restored)
   assert.deepEqual(folders.map(folder => fs.existsSync(folder)), [false, false, true])
+  assert.ok(!fs.existsSync(path.join(dir, 'workspace.txt')))
   assert.deepEqual(load(dir), restored)
   assert.equal(label(add(restored, 'gmail')), 'Gmail')
   save(dir, restored)
@@ -70,7 +72,7 @@ test('削除したアカウントは開き直しても戻らず、その保存�
 
 test('壊れた削除の記録で、使っているアカウントやほかのフォルダを消さない', t => {
   const dir = profile(t)
-  save(dir, { ...load(dir), removed: ['gmail', '../..', '', null, 'constructor'] })
+  save(dir, { ...load(dir), removed: ['gmail', [['gmail']], '../..', '', null, 'constructor'] })
   assert.equal(load(dir).removed, undefined)
 })
 
