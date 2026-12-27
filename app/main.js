@@ -4,7 +4,7 @@ const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, p
 const fs = require('node:fs')
 const path = require('node:path')
 const { services, startURL, navigation, allowed } = require('./services')
-const { load, save, add, move, label, rename, tones, paint, toneOf } = require('./state')
+const { load, save, add, remove, sweep, move, label, rename, tones, paint, toneOf } = require('./state')
 const notifications = require('./notifications')
 const { newCode, seal, unseal, pack, unpack, rollback, interrupted } = require('./transfer')
 
@@ -270,8 +270,37 @@ function itemMenu(id) {
     { label: '上へ移動', enabled: index > 0, click: () => reorder(id, index - 1) },
     { label: '下へ移動', enabled: index < state.items.length - 1, click: () => reorder(id, index + 1) },
     { type: 'separator' },
-    { label: '再読み込み', click: () => reload(views.get(id)) }
+    { label: '再読み込み', click: () => reload(views.get(id)) },
+    { type: 'separator' },
+    { label: '削除…', enabled: state.items.length > 1, click: () => removeAccount(item) }
   ]).popup({ window: win })
+}
+
+async function removeAccount(item) {
+  showWindow()
+  const { response } = await dialog.showMessageBox(win, {
+    message: `「${label(item)}」${item.workspace ? `（${item.workspace}）` : ''}を削除しますか？`,
+    detail: `この Mac に保存したログインと設定を消します。${services[item.kind].label} のアカウントやメッセージは消えません。`,
+    buttons: ['削除', 'キャンセル'], defaultId: 1, cancelId: 1
+  })
+  if (response || quitting || !state.items.includes(item) || state.items.length === 1) return
+  if (state.active === item.id) step(1)
+  const { webContents: wc } = views.get(item.id).view
+  const ses = partitionOf(item.id)
+  views.delete(item.id)
+  remove(state, item.id)
+  persist()
+  menu()
+  publish()
+  for (const popup of BrowserWindow.getAllWindows()) {
+    if (popup !== win && popup.webContents.session === ses) popup.destroy()
+  }
+  // 閉じる前に消すと、ページがログインを書き戻す。消し残しは、次に開いたときに保存領域ごと消す。
+  await new Promise(resolve => {
+    wc.once('destroyed', resolve)
+    wc.close()
+  })
+  await ses.clearData().catch(() => {})
 }
 
 // アドレスのない窓。開いた側が中身を書ける。
@@ -399,6 +428,7 @@ function openService(item) {
     clearTimeout(service.retry)
     clearTimeout(stalled)
     win.contentView.removeChildView(view)
+    if (views.get(id) !== service) return
     openService(item)
     layout()
     if (state.active === id) {
@@ -649,6 +679,9 @@ async function transfer() {
 async function start() {
   const finish = await transfer()
   state = load(dir)
+  try {
+    sweep(dir, state)
+  } catch {} // 次に開いたときにもう一度消す。
   const bounds = state.bounds
   const visible = bounds && screen.getAllDisplays().some(({ workArea: area }) =>
     bounds.x + bounds.width > area.x + 100 && bounds.x < area.x + area.width - 100 &&

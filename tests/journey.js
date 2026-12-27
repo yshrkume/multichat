@@ -57,6 +57,7 @@ if (pass === 'restore') {
 const transferFile = path.join(evidence, 'login.multichat')
 const codeFile = path.join(evidence, 'code.txt')
 const messages = []
+let answer = 0
 // 取り込みだけは本当に開き直す。開き直した側の出力は端末に届かないので、ファイルに書く。
 const relaunch = app.relaunch.bind(app)
 app.relaunch = () => {
@@ -71,7 +72,7 @@ if (pass === 'import') {
 shell.trashItem = async old => fs.rmSync(old, { recursive: true })
 dialog.showMessageBox = async (_win, options) => {
   messages.push(options)
-  return { response: options.message.endsWith('ました') ? 1 : 0 }
+  return { response: options.message.endsWith('ました') ? 1 : answer }
 }
 dialog.showSaveDialog = async () => {
   // 誰でも読める古いファイルに上書きする。
@@ -127,6 +128,8 @@ async function run() {
   }
   const paused = () => Menu.getApplicationMenu().items.some(i => i.label === '通知（停止中）')
   if (pass === 'restore') {
+    const removed = fs.readFileSync(path.join(evidence, 'removed.txt'), 'utf8')
+    assert.ok(!fs.existsSync(path.join(profile, 'Partitions', removed)))
     assert.deepEqual(await toneList(), ['slack white', 'gmail black', 'chatwork white', 'discord brand', 'gmail black', 'messenger white', 'slack black'])
     assert.ok(paused())
     command('通知を再開')
@@ -225,6 +228,30 @@ async function run() {
   assert.ok(checked())
   command('通知を再開')
   console.log('PASS open at login follows the menu and System Settings')
+  await click('#add')
+  await until('add dialog', () => js('document.querySelector("#addition").open'))
+  await js('document.querySelector("#kind").value = "discord"; document.querySelector("#kind").dispatchEvent(new Event("change"))')
+  await click('#addition [type=submit]')
+  await until('add Discord', () => services().length === 6)
+  const extra = (await ids())[5]
+  await until('select the new account', async () => await selected() === extra)
+  fs.writeFileSync(path.join(evidence, 'removed.txt'), extra)
+  const jar = session.fromPartition('persist:' + extra).cookies
+  await jar.set({ url: 'https://discord.com/', name: 'sid', value: 'gone', secure: true, expirationDate: 4e9 })
+  answer = 1
+  await choose(extra, '削除…')
+  await until('delete dialog', () => messages.length)
+  await delay(250)
+  assert.equal((await ids()).length, 6)
+  answer = 0
+  await choose(extra, '削除…')
+  await until('deleted account', async () => (await ids()).length === 5 && services().length === 5)
+  await until('deleted sign-in', async () => !(await jar.get({})).length)
+  assert.equal(await selected(), 'slack')
+  assert.equal(win.contentView.children.length, 5)
+  assert.match(messages.pop().message, /「Discord 2」を削除/)
+  messages.length = 0
+  console.log('PASS deleted one account and its sign-in after asking')
   const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))
   await discord.loadURL('https://discord.com/channels/@me')
   const discordBadge = () => js('document.querySelector("[data-id=discord] .badge").innerText')

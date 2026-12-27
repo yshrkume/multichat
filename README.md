@@ -82,6 +82,7 @@ To build an app for `/Applications`, you need macOS 27 and a Developer ID Applic
 | Reload the page | ⌘R |
 | Add an account | **＋** at the bottom of the sidebar |
 | Rename, mute, reorder, or change the icon background | Right-click the icon |
+| Remove an account | Right-click the icon → 削除…. This deletes the sign-in on this Mac only. |
 | Move the window | Drag an empty part of the icon column, or the thin border around the page. In 0.4.3 and earlier, drag the title bar. |
 | Move your sign-ins to another Mac | サービス menu → ログインを別の Mac へ書き出す…, then 別の Mac のログインを取り込む… on the other Mac |
 | Open Multichat when you start your Mac | Multichat menu → ログイン時に開く |

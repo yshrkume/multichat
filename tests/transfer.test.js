@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { newCode, seal, unseal, pack, unpack, rollback } = require('../app/transfer')
-const { MAX_ACCOUNTS, load, save, add } = require('../app/state')
+const { MAX_ACCOUNTS, load, save, add, remove } = require('../app/state')
 
 function profile(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multichat-'))
@@ -103,6 +103,17 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   assert.equal(domain.url, 'https://google.com/')
 })
 
+test('削除したアカウントは、移した先でも戻らない', async t => {
+  const from = profile(t)
+  const state = load(from)
+  remove(state, 'slack')
+  save(from, state)
+  const payload = JSON.parse(JSON.stringify(await pack(from, sessions().of)))
+  const to = profile(t)
+  await unpack(to, payload, sessions().of, () => {})
+  assert.deepEqual(load(to).items, state.items)
+})
+
 test('保存先の外を指すファイル名は書かない', async t => {
   const to = profile(t)
   const payload = { items: [{ id: 'slack', kind: 'slack' }], workspace: '', accounts: { slack: { cookies: [], files: { '../../evil': '' } } } }
@@ -140,7 +151,7 @@ test('取り込みが途中で止まったら、前のログインと並び順�
   store(to, second.id, 'old login')
   const payload = { items: [{ id: 'slack', kind: 'slack' }], workspace: 'new-team', accounts: { slack: { cookies: [], files: { '000003.log': '' } } } }
   await assert.rejects(unpack(to, payload, () => { throw new Error('disk full') }))
-  assert.equal(load(to).items.length, 5)
+  assert.deepEqual(load(to).items.map(item => item.id), ['slack'])
   assert.ok(rollback(to))
   assert.deepEqual(load(to).items, state.items)
   assert.equal(load(to).items[0].workspace, 'old-team')
