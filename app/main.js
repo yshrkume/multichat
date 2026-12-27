@@ -374,17 +374,15 @@ function openService(item) {
     service.unread = null
     publish()
   })
-  wc.on('did-finish-load', () => {
-    if (service.retry) return
-    if (kind === 'slack' && !titled && wc.getURL() === startURL(service)) {
-      stalled = setTimeout(() => {
-        if (!titled) retry(service)
-      }, 5000)
-      return
-    }
+  const loaded = () => {
     service.failures = 0
     service.status = ''
     publish()
+  }
+  wc.on('did-finish-load', () => {
+    if (service.retry) return
+    if (titled || !service.workspace || wc.getURL() !== startURL(service)) return loaded()
+    stalled = setTimeout(() => titled ? loaded() : retry(service), 5000)
   })
   reload(service)
 }
