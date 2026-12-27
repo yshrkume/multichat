@@ -73,7 +73,12 @@ dialog.showMessageBox = async (_win, options) => {
   messages.push(options)
   return { response: options.message.endsWith('ました') ? 1 : 0 }
 }
-dialog.showSaveDialog = async () => ({ filePath: transferFile })
+dialog.showSaveDialog = async () => {
+  // 誰でも読める古いファイルに上書きする。
+  fs.writeFileSync(transferFile, 'old')
+  fs.chmodSync(transferFile, 0o666)
+  return { filePath: transferFile }
+}
 dialog.showOpenDialog = async () => ({ filePaths: [transferFile] })
 require('./main')
 

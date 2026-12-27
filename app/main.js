@@ -537,6 +537,7 @@ async function saveExport(payload) {
   if (!filePath) return
   const code = newCode()
   try {
+    fs.rmSync(filePath, { force: true }) // 上書きでは、元のファイルの権限が残る。
     fs.writeFileSync(filePath, seal(payload, code), { mode: 0o600 })
   } catch {
     return dialog.showErrorBox('ログインを書き出せません', '保存場所と空き容量を確認してください。')

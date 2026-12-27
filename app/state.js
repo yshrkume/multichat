@@ -106,7 +106,9 @@ function add(state, kind, workspace) {
   if (typeof kind !== 'string' || !Object.hasOwn(services, kind)) return
   const name = kind === 'slack' ? workspaceName(workspace) : ''
   if (kind === 'slack' && workspace && !name) return
-  const number = 1 + Math.max(...state.items.filter(s => s.kind === kind).map(s => s.number ?? 1))
+  const taken = new Set(state.items.filter(s => s.kind === kind).map(s => s.number))
+  let number = 2
+  while (taken.has(number)) number++
   const item = { id: randomUUID(), kind, number, workspace: name }
   state.items.push(item)
   return item

@@ -110,6 +110,25 @@ test('保存先の外を指すファイル名は書かない', async t => {
   assert.deepEqual(fs.readdirSync(to), [])
 })
 
+test('多すぎるアカウントと、空き容量の不足は、前の状態に触れる前に断る', async t => {
+  const to = profile(t)
+  const many = { items: Array(51).fill({ id: 'slack', kind: 'slack' }), workspace: '', accounts: {} }
+  await assert.rejects(unpack(to, many, sessions().of))
+  t.mock.method(fs, 'statfsSync', () => ({ bavail: 10e6, bsize: 1 }))
+  await assert.rejects(unpack(to, { ...many, items: [] }, sessions().of))
+  assert.deepEqual(fs.readdirSync(to), [])
+})
+
+test('取り込みの間に空き容量がなくなったら、前のログインを捨てない', async t => {
+  const to = profile(t)
+  store(to, 'gmail', 'old login')
+  const free = [1e9, 0]
+  t.mock.method(fs, 'statfsSync', () => ({ bavail: free.shift(), bsize: 1 }))
+  await assert.rejects(unpack(to, { items: [], workspace: '', accounts: {} }, sessions().of, () => assert.fail()))
+  assert.ok(rollback(to))
+  assert.equal(fs.readFileSync(path.join(to, 'Partitions/gmail/Local Storage/leveldb/000003.log'), 'utf8'), 'old login')
+})
+
 test('取り込みが途中で止まったら、前のログインと並び順に戻す', async t => {
   const to = profile(t)
   fs.writeFileSync(path.join(to, 'workspace.txt'), 'old-team')
