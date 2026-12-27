@@ -92,7 +92,7 @@ for (const [kind, url, cases] of [
     ['(99+) Discord', null], ['Discord | #24', 0], ['(1,2) Discord', null]
   ]],
   ['messenger', 'https://www.facebook.com/messages/', [
-    ['(1) Messenger', 1], ['A さんからメッセージ', null], ['Messenger | Facebook', 0]
+    ['Messenger | Facebook', 0], ['A さんからメッセージ', null], ['Facebook', 0]
   ]]
 ]) {
   test(kind + ' の題名から件数だけを送り、未知の形式と既読を区別する', () => {
@@ -108,6 +108,56 @@ for (const [kind, url, cases] of [
     assert.equal(p.sent.length, length)
   })
 }
+
+test('Messenger は題名の合計からお知らせの件数を引き、ベルの変化に追従する', () => {
+  const p = page('messenger', 'https://www.facebook.com/messages/', 'Messenger | Facebook')
+  let label = 'お知らせ(5件未読)'
+  const bell = { getAttribute: () => label }
+  p.document.querySelector = () => bell
+  p.title('(5) Messenger | Facebook')
+  assert.deepEqual(p.sent, [['unread', 0]])
+  p.title('(7) Messenger | Facebook')
+  label = 'お知らせ(6件未読)'
+  p.events.navigation()
+  label = 'お知らせ'
+  p.title('(3) Messenger | Facebook')
+  label = 'Notifications, 2 unread'
+  p.events.navigation()
+  label = 'お知らせ(1,2件未読)'
+  p.events.navigation()
+  label = 'お知らせ(2件未読)'
+  p.events.navigation()
+  p.title('(20+) Messenger | Facebook')
+  assert.deepEqual(p.sent, [0, 2, 1, 3, 1, null, 1, null].map(n => ['unread', n]))
+})
+
+test('Messenger はベルを読めない間、合計を未読数として出さない', () => {
+  const p = page('messenger', 'https://www.facebook.com/messages/', '(5) Messenger | Facebook')
+  assert.deepEqual(p.sent, [['unread', null]])
+  p.document.querySelector = () => ({ getAttribute: () => 'お知らせ(3件未読)' })
+  p.events.navigation()
+  p.events.timeout()
+  assert.deepEqual(p.sent.at(-1), ['unread', 2])
+})
+
+test('Messenger は読み込み直後、ベルに数が付く前の合計を未読数として出さない', () => {
+  const p = page('messenger', 'https://www.facebook.com/messages/', 'Messenger | Facebook')
+  let label = 'お知らせ'
+  p.document.querySelector = () => ({ getAttribute: () => label })
+  p.title('(5) Messenger | Facebook')
+  label = 'お知らせ(5件未読)'
+  p.events.navigation()
+  assert.deepEqual(p.sent, [0, null, 0].map(n => ['unread', n]))
+})
+
+test('Facebook が表示のたびに消すバッジで、Messenger の未読を消さない', async () => {
+  const p = page('messenger', 'https://www.facebook.com/messages/', 'Messenger | Facebook')
+  p.document.querySelector = () => ({ getAttribute: () => 'お知らせ' })
+  p.title('(2) Messenger | Facebook')
+  p.events.timeout()
+  await new p.world.Navigator().clearAppBadge()
+  assert.deepEqual(p.sent, [0, null, 2].map(n => ['unread', n]))
+})
 
 test('Gmail のメールを開いている間は件名の数字を無視し、受信トレイの表示に追従する', () => {
   const p = page('gmail', 'https://mail.google.com/', 'Inbox (13) - Gmail')
