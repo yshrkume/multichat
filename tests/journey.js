@@ -207,6 +207,7 @@ async function run() {
     return
   }
   const checked = () => Menu.getApplicationMenu().getMenuItemById('login').checked
+  assert.ok(Menu.getApplicationMenu().getMenuItemById('login').enabled)
   assert.ok(!checked())
   command('ログイン時に開く')
   assert.deepEqual([login.openAtLogin, checked()], [true, true])
@@ -220,6 +221,9 @@ async function run() {
   login.openAtLogin = true
   app.emit('did-become-active')
   assert.ok(checked())
+  command('15分すべての通知を停止')
+  assert.ok(checked())
+  command('通知を再開')
   console.log('PASS open at login follows the menu and System Settings')
   const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))
   await discord.loadURL('https://discord.com/channels/@me')
