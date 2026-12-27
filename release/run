@@ -202,7 +202,22 @@ def check_source(app, source):
         package = json.loads(files["package.json"])
         files["package.json"] = [package[key] for key in ("name", "version", "main")]
     if built != current:
-        sys.exit("ビルドしたアプリの中身が app/ と違います。作り直してください")
+        sys.exit("ビルドしたアプリの中身が main の app/ と違います。作り直してください")
+
+
+def check_settings(app, entitlements):
+    """build.mjs が付けるはずの設定が、できあがったアプリに付いていることを確かめる。"""
+    expected = plistlib.loads(entitlements.read_bytes())
+    for bundle in (app, *(app / "Contents/Frameworks").glob("*.app")):
+        if plistlib.loads(command("codesign", "-d", "--entitlements", "-", "--xml", bundle)) != expected:
+            sys.exit("アプリの権限が entitlements.plist と違います。作り直してください")
+    if plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("LSFileQuarantineEnabled") is not True:
+        sys.exit("ダウンロードに検疫印を付ける設定がありません。作り直してください")
+    binary = (app / "Contents/Frameworks/Electron Framework.framework/Electron Framework").read_bytes()
+    # 目印、形式の版、個数に続いて、build.mjs の fuses と同じ順に 0 か 1 が並ぶ。7番目は build.mjs で変えない。
+    fuses = re.findall(rb"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX\x01.([01]{8})", binary, re.S)
+    if len(fuses) != 1 or fuses[0][:6] + fuses[0][7:] != b"0100110":
+        sys.exit("Electron の fuse が build.mjs と違います。作り直してください")
 
 
 def point_cask(cask, version, sha256):
@@ -219,13 +234,17 @@ def publish(dry):
     if check(APP, notarized=True) != latest():
         sys.exit("最新の安定版で作り直してください")
     root = HERE.parent
-    check_source(APP, root / "app")
     version = json.loads((root / "app/package.json").read_text())["version"]
     command("git", "-C", root, "fetch", "--quiet", "origin", "main")
     if command("git", "-C", root, "diff", "--name-only", "origin/main", "--",
-               "app", "release/build.mjs", "release/electron.json", "release/entitlements.plist",
-               "release/icon.icon", "release/icon.icns"):
+               "app", "release", ":(exclude)release/tests"):
         sys.exit("アプリのコードが origin/main と違います。マージしてから公開してください")
+    # 手元の app/ には、git が追わないファイルが混ざることがある。main の中身とだけ比べる。
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        command("git", "-C", root, "archive", "--output", f"{tmp}/main.tar", "origin/main", "app")
+        command("tar", "-xf", f"{tmp}/main.tar", "-C", tmp)
+        check_source(APP, Path(tmp) / "app")
+    check_settings(APP, HERE / "entitlements.plist")
     commit = command("git", "-C", root, "rev-parse", "origin/main").decode().strip()
     archive = package(version)
     sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
