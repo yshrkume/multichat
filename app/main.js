@@ -279,7 +279,10 @@ function wireLinks(service, wc) {
   wc.on('before-input-event', (_event, { type }) => {
     if (type === 'keyDown') touch()
   })
-  if (wc === main) wc.ipc.on('click', touch)
+  if (wc === main) {
+    wc.ipc.on('click', touch)
+    wc.ipc.on('notification-click', touch)
+  }
   // クリックで開いた窓は、最初の行き先がブラウザーでもよい。
   let opened = wc !== main
   function route(url, popup) {

@@ -251,7 +251,7 @@ async function run() {
   await click('[data-id=gmail] .service')
   await until('return to Gmail', async () => await selected() === 'gmail')
   console.log('PASS draft retained on resume signal, logout badge cleared, shortcut')
-  // 別サイトの枠は、クリックされたときに1つだけ窓を開ける。空のままの窓は見せない。
+  // 別サイトの枠は、ページが操作されたときに1つだけ窓を開ける。空のままの窓は見せない。
   await gmail.loadURL('https://mail.google.com/')
   await gmail.executeJavaScript(`new Promise(resolve => {
     const frame = document.createElement('iframe')
@@ -267,6 +267,11 @@ async function run() {
   await frame.executeJavaScript('open("https://example.org/ad"); open("about:blank"); true')
   await delay(250)
   assert.deepEqual([external, popups()], [[], []])
+  // 通知のクリックはページへの入力にならない。
+  gmail.ipc.emit('notification-click', {})
+  await gmail.executeJavaScript('open("https://example.org/notice"); open("https://example.org/ad"); true')
+  await until('link from a notification', () => external.length)
+  assert.deepEqual(external.splice(0), ['https://example.org/notice'])
   gmail.debugger.attach()
   const press = async code => {
     await frame.executeJavaScript(`document.querySelector('button').onclick = () => { ${code} }; true`)
