@@ -4,7 +4,7 @@ const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { services } = require('./services')
-const { load, save } = require('./state')
+const { MAX_ACCOUNTS, load, save } = require('./state')
 
 const MAGIC = Buffer.from('MULTICHAT-LOGIN-1\n')
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -103,7 +103,7 @@ function requireRoom(dir, size) {
 // ページを開く前に呼ぶ。移せなかった Cookie の数を返す。前の状態は、すべて済んでから discard に渡す。
 async function unpack(dir, { items, workspace, accounts }, sessionOf, discard) {
   const names = Object.values(accounts).flatMap(({ files }) => Object.keys(files))
-  if (!Array.isArray(items) || items.length > 50 || typeof workspace !== 'string' || !names.every(name => FILE.test(name))) {
+  if (!Array.isArray(items) || items.length > MAX_ACCOUNTS || typeof workspace !== 'string' || !names.every(name => FILE.test(name))) {
     throw new Error('Unexpected contents')
   }
   requireRoom(dir, 2 * JSON.stringify(accounts).length)

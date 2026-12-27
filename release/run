@@ -162,15 +162,18 @@ def notarize(dry):
         check(APP, notarized=True)
 
 
-def package(version):
-    """公証済みのアプリを圧縮し、展開しても署名と公証が有効なことを確かめる。"""
+def package(version, source):
+    """公証済みのアプリを圧縮し、展開したものの署名、公証、中身、設定を確かめる。"""
     output = DIST / f"Multichat-{version}-arm64.zip"
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         archive = Path(tmp) / output.name
         # --norsrc がないと、unzip で展開したアプリに ._ ファイルが混ざり署名が壊れる。
         command("ditto", "-c", "-k", "--norsrc", "--keepParent", APP, archive)
         command("unzip", "-q", archive, "-d", tmp)
-        check(Path(tmp) / APP.name, notarized=True)
+        app = Path(tmp) / APP.name
+        check(app, notarized=True)
+        check_source(app, source)
+        check_settings(app, HERE / "entitlements.plist")
         archive.replace(output)
     return output
 
@@ -243,10 +246,8 @@ def publish(dry):
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         command("git", "-C", root, "archive", "--output", f"{tmp}/main.tar", "origin/main", "app")
         command("tar", "-xf", f"{tmp}/main.tar", "-C", tmp)
-        check_source(APP, Path(tmp) / "app")
-    check_settings(APP, HERE / "entitlements.plist")
+        archive = package(version, Path(tmp) / "app")
     commit = command("git", "-C", root, "rev-parse", "origin/main").decode().strip()
-    archive = package(version)
     sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     print(f"v{version}  {commit[:7]}  {archive}  {sha256}", flush=True)
     if dry:

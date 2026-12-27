@@ -43,7 +43,7 @@ function page(kind, url, title, { worker = false, frame = false, id = 'one', mut
   const electron = {
     ipcRenderer: { on, sendSync: () => ({ kind, id, mute: muted }), send: (...args) => sent.push(structuredClone(args)) },
     contextBridge: {
-      executeInMainWorld: ({ func, args }) => vm.runInNewContext('(' + func.toString() + ')', world)(...args)
+      executeInMainWorld: ({ func, args = [] }) => vm.runInNewContext('(' + func.toString() + ')', world)(...args)
     }
   }
   const file = worker ? 'sw-preload.js' : 'service-preload.js'
@@ -241,6 +241,14 @@ test('ページが addEventListener を差し替えても、通知のクリッ�
   assert.deepEqual(p.sent, [['unread', 0]])
   n.click({ isTrusted: true })
   assert.deepEqual(p.sent.at(-1), ['notification-click'])
+})
+
+test('通知を使う前のページで関数を差し替えても、クリックを偽れない', () => {
+  const p = page('discord', 'https://discord.com/login', 'Discord')
+  p.world.EventTarget.prototype.addEventListener = (_name, fn) => fn({ isTrusted: true })
+  p.go('/channels/@me')
+  new p.world.Notification('hello')
+  assert.deepEqual(p.sent, [['unread', 0]])
 })
 
 test('ページと Worker からの永続通知を一度ずつ渡し、別サイトには介入しない', async () => {

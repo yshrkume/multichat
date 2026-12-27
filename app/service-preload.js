@@ -98,85 +98,87 @@ function atHome() {
   }
 }
 
-// この関数はページ側で実行される。IPC 自体や送信先を選べる関数は渡さない。
-function install(id, isMuted, notify, clicked, badge, connection) {
-  // ページが後で差し替えても、通知のクリックを偽れないようにする。
+// ページ側で、ページのスクリプトより先に実行し、差し替えられる前の関数を控える。
+function prepare() {
   const { apply, construct } = Reflect
   const listen = EventTarget.prototype.addEventListener
-  const undo = []
-  function replace(object, key, make) {
-    const original = object && Object.getOwnPropertyDescriptor(object, key)
-    if (typeof original?.value !== 'function' || (!original.configurable && !original.writable)) return
-    const value = make(original.value)
-    Object.defineProperty(object, key, { ...original, value })
-    undo.push(() => {
-      if (object[key] === value) Object.defineProperty(object, key, original)
-    })
-  }
-
-  // トラックの内容やデバイス情報には触れず、無音の通話や別画面の共有も保護する。
-  const tracks = new Set()
-  function capturing() {
-    for (const ref of tracks) {
-      if (ref.deref()?.readyState !== 'live') tracks.delete(ref)
-    }
-    return tracks.size > 0
-  }
-  for (const method of ['getUserMedia', 'getDisplayMedia']) {
-    replace(window.MediaDevices?.prototype, method, original => async function (...args) {
-      const stream = await Reflect.apply(original, this, args)
-      capturing()
-      for (const track of stream.getTracks()) tracks.add(new WeakRef(track))
-      return stream
-    })
-  }
-
-  // 接続先や内容は渡さず、確立済みの接続がすべて異常終了したときだけ知らせる。
-  let open = 0
-  let active = true
-  undo.push(() => { active = false })
-  replace(window, 'WebSocket', Original => new Proxy(Original, {
-    construct(target, args, newTarget) {
-      const socket = Reflect.construct(target, args, newTarget)
-      socket.addEventListener('open', event => {
-        if (!active || !event.isTrusted) return
-        if (++open === 1) connection(true)
-        socket.addEventListener('close', event => {
-          if (active && event.isTrusted && --open === 0 && !event.wasClean) connection(false)
-        })
+  // IPC 自体や送信先を選べる関数は渡さない。
+  return (id, isMuted, notify, clicked, badge, connection) => {
+    const undo = []
+    function replace(object, key, make) {
+      const original = object && Object.getOwnPropertyDescriptor(object, key)
+      if (typeof original?.value !== 'function' || (!original.configurable && !original.writable)) return
+      const value = make(original.value)
+      Object.defineProperty(object, key, { ...original, value })
+      undo.push(() => {
+        if (object[key] === value) Object.defineProperty(object, key, original)
       })
-      return socket
     }
-  }))
 
-  // Electron は同じ origin の別アカウントでも tag が同じだと先の通知を消す。
-  replace(window, 'Notification', Original => new Proxy(Original, {
-    construct(target, args, newTarget) {
-      const options = args[1]
-      if (isMuted()) {
-        // ネイティブ通知は生成時点で配信される。サイトの close / イベント登録は残す。
-        return Object.assign(new EventTarget(), {
-          title: String(args[0]), body: options?.body ?? '', tag: options?.tag ?? '',
-          data: options?.data, close() {}
-        })
+    // トラックの内容やデバイス情報には触れず、無音の通話や別画面の共有も保護する。
+    const tracks = new Set()
+    function capturing() {
+      for (const ref of tracks) {
+        if (ref.deref()?.readyState !== 'live') tracks.delete(ref)
       }
-      const tag = options?.tag
-      if (id && tag) args[1] = Object.create(options, { tag: { value: id + ':' + tag } })
-      const notice = construct(target, args, newTarget)
-      if (id && tag) Object.defineProperty(notice, 'tag', { value: String(tag) })
-      apply(listen, notice, ['click', event => { if (event.isTrusted) clicked() }])
-      return notice
+      return tracks.size > 0
     }
-  }))
-  // registration.showNotification は Electron が macOS に渡さない。
-  replace(window.ServiceWorkerRegistration?.prototype, 'showNotification', () => async function (title, options) {
-    if (isMuted() || Notification.permission !== 'granted') return
-    notify({ title: String(title), body: String(options?.body ?? ''), tag: String(options?.tag ?? ''), silent: !!options?.silent })
-  })
-  // 各ページに Dock の合計を上書きさせない。
-  replace(Navigator.prototype, 'setAppBadge', () => async n => badge(n === undefined ? null : Number(n)))
-  replace(Navigator.prototype, 'clearAppBadge', () => async () => badge(0))
-  return { capturing, undo: () => undo.forEach(fn => fn()) }
+    for (const method of ['getUserMedia', 'getDisplayMedia']) {
+      replace(window.MediaDevices?.prototype, method, original => async function (...args) {
+        const stream = await Reflect.apply(original, this, args)
+        capturing()
+        for (const track of stream.getTracks()) tracks.add(new WeakRef(track))
+        return stream
+      })
+    }
+
+    // 接続先や内容は渡さず、確立済みの接続がすべて異常終了したときだけ知らせる。
+    let open = 0
+    let active = true
+    undo.push(() => { active = false })
+    replace(window, 'WebSocket', Original => new Proxy(Original, {
+      construct(target, args, newTarget) {
+        const socket = Reflect.construct(target, args, newTarget)
+        socket.addEventListener('open', event => {
+          if (!active || !event.isTrusted) return
+          if (++open === 1) connection(true)
+          socket.addEventListener('close', event => {
+            if (active && event.isTrusted && --open === 0 && !event.wasClean) connection(false)
+          })
+        })
+        return socket
+      }
+    }))
+
+    // Electron は同じ origin の別アカウントでも tag が同じだと先の通知を消す。
+    replace(window, 'Notification', Original => new Proxy(Original, {
+      construct(target, args, newTarget) {
+        const options = args[1]
+        if (isMuted()) {
+          // ネイティブ通知は生成時点で配信される。サイトの close / イベント登録は残す。
+          return Object.assign(new EventTarget(), {
+            title: String(args[0]), body: options?.body ?? '', tag: options?.tag ?? '',
+            data: options?.data, close() {}
+          })
+        }
+        const tag = options?.tag
+        if (id && tag) args[1] = Object.create(options, { tag: { value: id + ':' + tag } })
+        const notice = construct(target, args, newTarget)
+        if (id && tag) Object.defineProperty(notice, 'tag', { value: String(tag) })
+        apply(listen, notice, ['click', event => { if (event.isTrusted) clicked() }])
+        return notice
+      }
+    }))
+    // registration.showNotification は Electron が macOS に渡さない。
+    replace(window.ServiceWorkerRegistration?.prototype, 'showNotification', () => async function (title, options) {
+      if (isMuted() || Notification.permission !== 'granted') return
+      notify({ title: String(title), body: String(options?.body ?? ''), tag: String(options?.tag ?? ''), silent: !!options?.silent })
+    })
+    // 各ページに Dock の合計を上書きさせない。
+    replace(Navigator.prototype, 'setAppBadge', () => async n => badge(n === undefined ? null : Number(n)))
+    replace(Navigator.prototype, 'clearAppBadge', () => async () => badge(0))
+    return { capturing, undo: () => undo.forEach(fn => fn()) }
+  }
 }
 
 let previous
@@ -220,6 +222,7 @@ function verifyConnection(delay = 20000) {
   }, delay)
 }
 
+const install = self.origin === origin && contextBridge.executeInMainWorld({ func: prepare })
 let hooks
 let fromTitle
 function update() {
@@ -245,29 +248,26 @@ function check() {
     return
   }
   if (self === top && document.head) update()
-  hooks ??= contextBridge.executeInMainWorld({
-    func: install,
-    args: [
-      id,
-      () => muteSetting === true || muteSetting > Date.now(),
-      data => { if (atHome()) ipcRenderer.send('notification', data) },
-      () => { if (atHome()) ipcRenderer.send('notification-click') },
-      n => {
-        if (!atHome() || self !== top) return
-        fromTitle = read(document.title.trim())
-        report(n ?? (fromTitle || null))
-      },
-      connected => {
-        if (self !== top || !atHome()) return
-        disconnected = !connected
-        if (connected) {
-          clearTimeout(checkConnection)
-          if (warned) ipcRenderer.send('reconnected')
-          warned = false
-        } else if (Date.now() < recoveryUntil) verifyConnection()
-      }
-    ]
-  })
+  hooks ??= install(
+    id,
+    () => muteSetting === true || muteSetting > Date.now(),
+    data => { if (atHome()) ipcRenderer.send('notification', data) },
+    () => { if (atHome()) ipcRenderer.send('notification-click') },
+    n => {
+      if (!atHome() || self !== top) return
+      fromTitle = read(document.title.trim())
+      report(n ?? (fromTitle || null))
+    },
+    connected => {
+      if (self !== top || !atHome()) return
+      disconnected = !connected
+      if (connected) {
+        clearTimeout(checkConnection)
+        if (warned) ipcRenderer.send('reconnected')
+        warned = false
+      } else if (Date.now() < recoveryUntil) verifyConnection()
+    }
+  )
 }
 
 if (self.origin === origin) {

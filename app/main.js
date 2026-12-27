@@ -265,6 +265,7 @@ function openPopup(service, opener, { webContents: wc, width, height, x, y, webP
 function wireLinks(service, wc) {
   const main = service.view.webContents
   // 新しい窓やブラウザーは、直前のクリックかキー入力1回につき1つだけ開く。
+  let input = 0
   let touched = 0
   const touch = () => { touched = Date.now() }
   const use = () => {
@@ -274,22 +275,22 @@ function wireLinks(service, wc) {
   }
   // input-event は枠の中のクリックを知らせない。読み上げ機能からの操作は、どちらのイベントにもならず、preload が知らせる。
   wc.on('before-mouse-event', (_event, { type }) => {
-    if (type === 'mouseDown' || type === 'mouseUp') touch()
+    if (type === 'mouseDown') touched = input = Date.now()
   })
   wc.on('before-input-event', (_event, { type }) => {
-    if (type === 'keyDown') touch()
+    if (type === 'keyDown') touched = input = Date.now()
   })
   if (wc === main) {
-    wc.ipc.on('click', touch)
+    wc.ipc.on('click', () => { if (Date.now() - input > 5000) touch() })
     wc.ipc.on('notification-click', touch)
   }
   // クリックで開いた窓は、最初の行き先がブラウザーでもよい。
-  let opened = wc !== main
+  let opened = wc === main ? 0 : Date.now()
   function route(url, popup) {
     const action = navigation(service.kind, main.getURL(), url, popup)
     if (action === 'external') {
-      if (popup || opened || use()) shell.openExternal(url).catch(() => {})
-      opened = false
+      if (popup || Date.now() - opened < 5000 || use()) shell.openExternal(url).catch(() => {})
+      opened = 0
     }
     if (action === 'return') main.loadURL(url).catch(() => {})
     return action === 'allow'
@@ -560,10 +561,14 @@ async function saveExport(payload) {
   const { filePath } = await dialog.showSaveDialog(win, { defaultPath: 'Multichat のログイン.multichat' })
   if (!filePath) return
   const code = newCode()
+  // 上書きでは元のファイルの権限が残り、失敗すると元のファイルも壊れる。
+  const written = filePath + '.new'
   try {
-    fs.rmSync(filePath, { force: true }) // 上書きでは、元のファイルの権限が残る。
-    fs.writeFileSync(filePath, seal(payload, code), { mode: 0o600 })
+    fs.rmSync(written, { force: true })
+    fs.writeFileSync(written, seal(payload, code), { mode: 0o600 })
+    fs.renameSync(written, filePath)
   } catch {
+    fs.rmSync(written, { force: true })
     return dialog.showErrorBox('ログインを書き出せません', '保存場所と空き容量を確認してください。')
   }
   const { response } = await dialog.showMessageBox(win, {
