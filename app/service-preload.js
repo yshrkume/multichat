@@ -80,13 +80,33 @@ function gmail(title) {
   return /^(?:Inbox|受信トレイ)$/i.test(label) ? 0 : null
 }
 
+// Facebook の題名の件数は、お知らせとメッセージの合計。ベルに出るお知らせの分を引く。
+// 読み込み直後のベルは、お知らせがあっても、題名に遅れて数が付くまで0件と見分けられない。
+let bellReady = false
+let bellTimer
+function messenger(title) {
+  navigationObserver?.disconnect()
+  const total = chat(title, /^(?:Messenger|Facebook)(?:$| \| )| \| (?:Messenger|Facebook)$/)
+  if (!total) return total
+  const bell = document.querySelector('[role="banner"] :is([aria-label^="お知らせ"], [aria-label^="Notifications"])')
+  watchRow(bell, ['aria-label'])
+  const label = /^(?:お知らせ|Notifications)(?:\D+([\d,]+)\D*)?$/.exec(bell?.getAttribute('aria-label') ?? '')
+  if (label?.[1]) bellReady = true
+  else if (label && !bellReady) {
+    bellTimer ??= setTimeout(() => { bellReady = true; update() }, 2000)
+    return null
+  }
+  const notifications = label && count(label[1] ?? '0')
+  return notifications === null ? null : total - notifications
+}
+
 const services = {
   slack: ['https://app.slack.com', /^\/client(?:\/|$)/, slack],
   gmail: ['https://mail.google.com', /^\/(?:mail(?:\/|$)|$)/, gmail],
   chatwork: ['https://www.chatwork.com', /^\/$/, title => chat(title, /^Chatwork(?:$| [|-] )| [|-] Chatwork$/i)],
   // 「• 」は、件数に数えない未読だけが残っているという印。
   discord: ['https://discord.com', /^\/channels\//, title => chat(title.replace(/^• /, ''), /^Discord(?:$| \| )/)],
-  messenger: ['https://www.facebook.com', /^\/messages(?:\/|$)/, title => chat(title, /^(?:Messenger|Facebook)(?:$| \| )| \| (?:Messenger|Facebook)$/)]
+  messenger: ['https://www.facebook.com', /^\/messages(?:\/|$)/, messenger]
 }
 const [origin, path, read] = Object.hasOwn(services, kind) ? services[kind] : []
 
@@ -255,6 +275,8 @@ function check() {
     () => { if (atHome()) ipcRenderer.send('notification-click') },
     n => {
       if (!atHome() || self !== top) return
+      // Facebook は未読が残っていても、画面が見えるたびにバッジを消す。
+      if (kind === 'messenger') return
       fromTitle = read(document.title.trim())
       report(n ?? (fromTitle || null))
     },
