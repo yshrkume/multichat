@@ -49,15 +49,25 @@ if (pass === 'restore') {
   })
   app.whenReady = () => ready
 }
-// 開き直しは次の回が担う。保存先の選択と案内は、画面の代わりに答える。
+// 保存先の選択と案内は、画面の代わりに答える。
 const transferFile = path.join(evidence, 'login.multichat')
 const codeFile = path.join(evidence, 'code.txt')
 const messages = []
-app.relaunch = () => {}
+// 取り込みだけは本当に開き直す。開き直した側の出力は端末に届かないので、ファイルに書く。
+const relaunch = app.relaunch.bind(app)
+app.relaunch = () => {
+  if (pass === 'receive') relaunch({ args: [profile, evidence, 'import'] })
+}
+if (pass === 'import') {
+  const log = line => fs.appendFileSync(path.join(evidence, 'import.log'), (line?.stack ?? line) + '\n')
+  console.log = console.error = log
+  app.on('quit', (_event, code) => log('exit ' + code))
+  process.on('exit', code => log('exit ' + code))
+}
 shell.trashItem = async old => fs.rmSync(old, { recursive: true })
 dialog.showMessageBox = async (_win, options) => {
   messages.push(options)
-  return { response: options.buttons.length - 1 && options.message.endsWith('ました') ? 1 : 0 }
+  return { response: options.message.endsWith('ました') ? 1 : 0 }
 }
 dialog.showSaveDialog = async () => ({ filePath: transferFile })
 dialog.showOpenDialog = async () => ({ filePaths: [transferFile] })
@@ -169,6 +179,15 @@ async function run() {
     assert.equal(await page('https://discord.com/').executeJavaScript('localStorage.saved'), 'yes')
     assert.equal(await page('https://www.facebook.com/').executeJavaScript('localStorage.getItem("device")'), null)
     console.log('PASS signed in on the other Mac, Messenger key left behind')
+    return
+  }
+  if (pass === 'reopen') {
+    const id = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))[4]
+    const [cookie] = await session.fromPartition('persist:' + id).cookies.get({ name: 'sid' })
+    assert.equal(cookie?.value, 'second')
+    assert.ok(cookie.expirationDate > Date.now() / 1000)
+    assert.deepEqual(messages, [])
+    console.log('PASS imported sign-in survives a restart')
     return
   }
   const discord = services().find(w => w.getURL().startsWith('https://discord.com/'))

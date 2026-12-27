@@ -9,6 +9,7 @@ const { load, save } = require('./state')
 const MAGIC = Buffer.from('MULTICHAT-LOGIN-1\n')
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ'
 const LEVELDB = path.join('Local Storage', 'leveldb')
+const FILE = /^(?:\d+\.(?:ldb|log|sst)|MANIFEST-\d+|CURRENT)$/
 
 function newCode() {
   const letters = Array.from({ length: 20 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('')
@@ -54,7 +55,7 @@ async function pack(dir, sessionOf) {
     const folder = path.join(partition(dir, id), LEVELDB)
     if (services[kind].storage && fs.existsSync(folder)) {
       for (const name of fs.readdirSync(folder)) {
-        if (name !== 'LOCK') files[name] = fs.readFileSync(path.join(folder, name), 'base64')
+        if (FILE.test(name)) files[name] = fs.readFileSync(path.join(folder, name), 'base64')
       }
     }
     accounts[id] = { files }
@@ -64,14 +65,42 @@ async function pack(dir, sessionOf) {
 }
 
 function cookieDetails({ name, value, domain, hostOnly, path: scope, secure, httpOnly, sameSite, expirationDate }) {
-  const url = `${secure ? 'https' : 'http'}://${domain.replace(/^\./, '')}${scope}`
+  // http の URL で渡すと、同じ名前の Secure Cookie があるときに Chromium が拒む。
+  const url = `https://${domain.replace(/^\./, '')}${scope}`
   return { url, name, value, path: scope, secure, httpOnly, sameSite, expirationDate, ...(!hostOnly && { domain }) }
 }
 
-// ページを開く前に呼ぶ。前のログインは discard に渡す。移せなかった Cookie の数を返す。
+// 取り込みが終わるまで、前の状態をここに残す。起動時に残っていれば、途中で止まっている。
+const before = dir => path.join(dir, 'before-import')
+const interrupted = dir => fs.existsSync(before(dir))
+const kept = ['Partitions', 'workspace.txt', 'state.backup.json', 'state.json']
+
+function setAside(dir) {
+  fs.mkdirSync(path.join(dir, 'Partitions'), { recursive: true, mode: 0o700 })
+  for (const name of kept.slice(1)) fs.closeSync(fs.openSync(path.join(dir, name), 'a', 0o600))
+  fs.mkdirSync(before(dir), { mode: 0o700 })
+  for (const name of kept) fs.renameSync(path.join(dir, name), path.join(before(dir), name))
+}
+
+function rollback(dir) {
+  if (!interrupted(dir)) return false
+  for (const name of kept) {
+    const old = path.join(before(dir), name)
+    if (!fs.existsSync(old)) continue
+    fs.rmSync(path.join(dir, name), { recursive: true, force: true })
+    fs.renameSync(old, path.join(dir, name))
+  }
+  fs.rmSync(before(dir), { recursive: true })
+  return true
+}
+
+// ページを開く前に呼ぶ。移せなかった Cookie の数を返す。前の状態は、すべて済んでから discard に渡す。
 async function unpack(dir, { items, workspace, accounts }, sessionOf, discard) {
-  const old = path.join(dir, 'Partitions')
-  if (fs.existsSync(old)) await discard(old)
+  const names = Object.values(accounts).flatMap(({ files }) => Object.keys(files))
+  if (!Array.isArray(items) || typeof workspace !== 'string' || !names.every(name => FILE.test(name))) {
+    throw new Error('Unexpected contents')
+  }
+  setAside(dir)
   fs.writeFileSync(path.join(dir, 'workspace.txt'), workspace, { mode: 0o600 })
   save(dir, { items })
   const state = load(dir)
@@ -82,7 +111,6 @@ async function unpack(dir, { items, workspace, accounts }, sessionOf, discard) {
     const folder = path.join(partition(dir, id), LEVELDB)
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
     for (const [name, data] of files) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(name)) throw new Error('Unexpected file name')
       fs.writeFileSync(path.join(folder, name), data, { encoding: 'base64', mode: 0o600 })
     }
   }
@@ -94,7 +122,8 @@ async function unpack(dir, { items, workspace, accounts }, sessionOf, discard) {
     }
     await cookies.flushStore()
   }
+  await discard(before(dir))
   return failed
 }
 
-module.exports = { newCode, seal, unseal, pack, unpack }
+module.exports = { newCode, seal, unseal, pack, unpack, rollback, interrupted }

@@ -6,7 +6,7 @@ const path = require('node:path')
 const { services, startURL, navigation, allowed } = require('./services')
 const { load, save, add, move, label, rename, tones, paint, toneOf } = require('./state')
 const notifications = require('./notifications')
-const { newCode, seal, unseal, pack, unpack } = require('./transfer')
+const { newCode, seal, unseal, pack, unpack, rollback, interrupted } = require('./transfer')
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'multichat', privileges: { standard: true, secure: true } }
@@ -425,22 +425,22 @@ async function restartWith(job) {
   try {
     fs.writeFileSync(pending, await safeStorage.encryptStringAsync(JSON.stringify(job)), { mode: 0o600 })
   } catch {
-    return dialog.showErrorBox('ログインを移せません', 'ディスクの空き容量と書き込み権限を確認してください。')
+    dialog.showErrorBox('ログインを移せません', 'ディスクの空き容量と書き込み権限を確認してください。')
+    return false
   }
   app.relaunch()
   app.quit()
+  return true
 }
 
 async function exportLogins() {
   showWindow()
   const { response } = await dialog.showMessageBox(win, {
     message: '全アカウントのログインを書き出しますか？',
-    detail: 'Multichat を開き直し、暗号化したファイルを作ってコードを表示します。ファイルとコードがそろうと誰でもログインできるので、取り込んだらファイルを消してください。',
-    buttons: ['保存先を選ぶ…', 'キャンセル'], cancelId: 1
+    detail: 'Multichat を開き直してから、暗号化したファイルの保存先を聞きます。ファイルとコードがそろうと誰でもログインできるので、取り込んだらファイルを消してください。',
+    buttons: ['開き直して書き出す', 'キャンセル'], cancelId: 1
   })
-  if (response) return
-  const { filePath } = await dialog.showSaveDialog(win, { defaultPath: 'Multichat のログイン.multichat' })
-  if (filePath) restartWith({ file: filePath })
+  if (!response) restartWith({})
 }
 
 async function chooseImport() {
@@ -456,51 +456,66 @@ async function chooseImport() {
 
 function importLogins(code) {
   if (!incoming || typeof code !== 'string' || quitting) return
+  const file = incoming
   let payload
   try {
-    payload = unseal(fs.readFileSync(incoming), code)
+    payload = unseal(fs.readFileSync(file), code)
   } catch {}
   if (!payload) return win.webContents.send('code', 'コードが違うか、ファイルを読めません。')
-  const file = incoming
   incoming = null
-  restartWith({ file, code })
+  restartWith({ payload }).then(restarted => {
+    if (!restarted) incoming = file
+  })
 }
 
-// 終わったら見せる案内を返す。
-async function transfer() {
-  if (!fs.existsSync(pending)) return
-  const sealed = fs.readFileSync(pending)
-  fs.rmSync(pending)
+async function saveExport(payload) {
+  const { filePath } = await dialog.showSaveDialog(win, { defaultPath: 'Multichat のログイン.multichat' })
+  if (!filePath) return
+  const code = newCode()
   try {
-    const { file, code } = JSON.parse((await safeStorage.decryptStringAsync(sealed)).result)
-    if (code) {
-      const failed = await unpack(dir, unseal(fs.readFileSync(file), code), partitionOf, old => shell.trashItem(old))
-      return {
-        message: 'ログインを取り込みました',
-        detail: (failed ? `${failed}件の Cookie は移せませんでした。` : '') +
-          'ログイン画面が出たサービスだけ、ログインしてください。書き出したファイルは、もう消してかまいません。'
-      }
-    }
-    const fresh = newCode()
-    fs.writeFileSync(file, seal(await pack(dir, partitionOf), fresh), { mode: 0o600 })
-    return {
-      message: 'ログインを書き出しました',
-      detail: `コード: ${fresh}\n\n新しい Mac で「別の Mac のログインを取り込む…」を選び、このコードを入れてください。コードは二度と表示しません。`,
-      copy: fresh
-    }
+    fs.writeFileSync(filePath, seal(payload, code), { mode: 0o600 })
   } catch {
-    return { type: 'error', message: 'ログインを移せませんでした', detail: 'ファイルの保存場所と空き容量を確かめて、もう一度試してください。' }
+    return dialog.showErrorBox('ログインを書き出せません', '保存場所と空き容量を確認してください。')
+  }
+  const { response } = await dialog.showMessageBox(win, {
+    message: 'ログインを書き出しました',
+    detail: `コード: ${code}\n\n新しい Mac で「別の Mac のログインを取り込む…」を選び、このコードを入れてください。コードは二度と表示しません。`,
+    buttons: ['コードをコピー', '閉じる'], cancelId: 1
+  })
+  if (!response) clipboard.writeText(code)
+}
+
+const tell = (message, detail) => () => dialog.showMessageBox(win, { message, detail })
+
+// 窓を開いた後にすることを返す。
+async function transfer() {
+  const undone = rollback(dir)
+  const sealed = fs.existsSync(pending) && fs.readFileSync(pending)
+  fs.rmSync(pending, { force: true })
+  if (undone) return tell('ログインの取り込みを取り消しました', '途中で止まったので、前のログインと並び順に戻しました。もう一度試してください。')
+  if (!sealed) return
+  try {
+    const { payload } = JSON.parse((await safeStorage.decryptStringAsync(sealed)).result)
+    if (!payload) {
+      const packed = await pack(dir, partitionOf)
+      return () => saveExport(packed)
+    }
+    const failed = await unpack(dir, payload, partitionOf, old => shell.trashItem(old))
+    return tell('ログインを取り込みました', (failed ? `${failed}件の Cookie は移せませんでした。` : '') +
+      'ログイン画面が出たサービスだけ、ログインしてください。前のログインはゴミ箱に移しました。書き出したファイルは、もう消してかまいません。')
+  } catch {
+    // 保存領域を開いた後では戻せないので、もう一度開き直して戻す。
+    if (interrupted(dir)) {
+      app.relaunch()
+      app.exit()
+      await new Promise(() => {})
+    }
+    return tell('ログインを移せませんでした', '空き容量を確かめて、もう一度試してください。')
   }
 }
 
-async function announce({ copy, ...options }) {
-  showWindow()
-  const { response } = await dialog.showMessageBox(win, { ...options, buttons: copy ? ['コードをコピー', '閉じる'] : ['OK'] })
-  if (copy && !response) clipboard.writeText(copy)
-}
-
 async function start() {
-  const notice = await transfer()
+  const finish = await transfer()
   state = load(dir)
   const bounds = state.bounds
   const visible = bounds && screen.getAllDisplays().some(({ workArea: area }) =>
@@ -583,7 +598,10 @@ async function start() {
   scheduleResume()
   layout()
   select(state.active)
-  if (notice) announce(notice)
+  if (finish) {
+    showWindow()
+    finish()
+  }
 }
 
 if (app.requestSingleInstanceLock()) app.whenReady().then(start)

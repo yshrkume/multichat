@@ -17,8 +17,18 @@ mkdir -p "$out"
 echo "$out"
 "$tmp/release/run" build --verify >"$out/build.log" 2>&1
 binary="$tmp/release/dist/Multichat Verify.app/Contents/MacOS/Multichat Verify"
-for pass in first restore export receive import; do
-  case $pass in receive|import) profile=$tmp/other ;; *) profile=$tmp/profile ;; esac
+for pass in first restore export receive reopen; do
+  case $pass in receive|reopen) profile=$tmp/other ;; *) profile=$tmp/profile ;; esac
   "$binary" "$profile" "$out" "$pass" >"$out/$pass.log" 2>&1
   grep "^PASS" "$out/$pass.log"
+  if [ "$pass" = receive ]; then
+    tries=0
+    until grep -qs "^exit" "$out/import.log"; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 60 ]; then echo "verify: import did not finish" >&2; exit 1; fi
+      sleep 1
+    done
+    sleep 1
+    grep "^PASS signed in" "$out/import.log"
+  fi
 done
