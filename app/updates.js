@@ -2,6 +2,7 @@
 
 const { app, autoUpdater } = require('electron')
 const { execFile } = require('node:child_process')
+const fs = require('node:fs')
 const path = require('node:path')
 const { bundleId } = require('./package.json')
 
@@ -10,6 +11,13 @@ const FEED = 'https://github.com/yshrkume/multichat/releases/latest/download/upd
 
 // 新しい版があれば裏でダウンロードし、署名を確かめて ready に版を渡す。次に終了したとき、macOS 側の部品が入れ替える。
 module.exports = function updates(ready) {
+  const bundle = path.resolve(app.getPath('exe'), '../../..')
+  // 書き込めない場所では、ダウンロードのたびに管理者のパスワードを聞かれる。
+  try {
+    for (const target of [bundle, path.dirname(bundle)]) fs.accessSync(target, fs.constants.W_OK)
+  } catch {
+    return
+  }
   const check = () => autoUpdater.checkForUpdates()
   const timer = setInterval(check, 6 * 3600000)
   autoUpdater.on('error', error => console.error('Update failed:', error.message)) // 次の確認でやり直す。

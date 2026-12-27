@@ -58,7 +58,7 @@ if opened later; then fail later "the app opened again after a plain quit"; fi
 echo "PASS the new version waits until a plain quit, and does not open by itself"
 
 start older 1.0.1 1.0.0 9.9.9
-grep -q "^refused" "$tmp/older/log" || fail older "an older version was accepted"
+grep -q "^refused .*lower version" "$tmp/older/log" || fail older "an older version was accepted"
 [ "$(version older)" = 1.0.1 ] || fail older "an older version was installed"
 echo "PASS an older version is refused"
 launchctl remove com.yshrkume.multichat.verify.ShipIt 2>/dev/null || true

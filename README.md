@@ -41,7 +41,7 @@ Homebrew asks you to trust a cask from outside its own list, so read [the cask](
 
 Without Homebrew, download the ZIP from the [latest release](https://github.com/yshrkume/multichat/releases/latest), open it and move Multichat to Applications. The app is signed and notarized by Apple.
 
-From 0.8.0, Multichat updates itself. It checks GitHub every six hours, downloads a new version in the background and switches to it the next time you open Multichat. To switch now, click the notification or choose Multichat → *version* に更新…. To update an older version, run `brew update && brew upgrade --cask yshrkume/multichat/multichat`. If Multichat is open, Homebrew quits it and opens the new version.
+From 0.8.0, Multichat updates itself. It checks GitHub every six hours, downloads a new version in the background and switches to it the next time you open Multichat. This needs an account that can change the Applications folder. To switch now, click the notification or choose Multichat → *version* に更新…. To update an older version, run `brew update && brew upgrade --cask yshrkume/multichat/multichat`. If Multichat is open, Homebrew quits it and opens the new version.
 
 To remove it, run `brew uninstall --cask yshrkume/multichat/multichat`. Add `--zap` to move your sign-ins and settings to Trash too. They stay readable there until you empty it.
 

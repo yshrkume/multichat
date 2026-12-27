@@ -263,20 +263,26 @@ def publish(dry):
     if dry:
         return
     tag = f"v{version}"
-    if tag in [item["tagName"] for item in json.loads(command("gh", "release", "list", "--repo", REPO,
-                                                              "--limit", "1000", "--json", "tagName"))]:
+    feed = DIST / "update.json"
+    feed.write_text(json.dumps(manifest(version, archive, sha256), indent=2) + "\n")
+    releases = {item["tagName"]: item for item in json.loads(command(
+        "gh", "release", "list", "--repo", REPO, "--limit", "1000", "--json", "tagName,isDraft"))}
+    if tag in releases and releases[tag]["isDraft"]:
+        # アップロードの途中で止まった下書き。まだ誰にも見えていないので作り直す。
+        command("gh", "release", "delete", tag, "--repo", REPO, "--yes")
+        del releases[tag]
+    if tag in releases:
         # 公開の直後に中断しても、同じ ZIP なら cask の更新から再開する。
         assets = json.loads(command("gh", "release", "view", tag, "--repo", REPO, "--json", "assets"))["assets"]
         if {item["name"]: item["digest"] for item in assets}.get(archive.name) != f"sha256:{sha256}":
             sys.exit(f"{tag} は別の ZIP で公開済みです。版を上げてください")
+        command("gh", "release", "upload", tag, feed, "--repo", REPO, "--clobber")
     else:
         tagged = command("git", "-C", root, "ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
         if tagged and tagged.decode().split("\n")[-2].split()[0] != commit:
             sys.exit(f"{tag} のタグが別のコミットを指しています")
         checksum = Path(f"{archive}.sha256")
         checksum.write_text(f"{sha256}  {archive.name}\n")
-        feed = DIST / "update.json"
-        feed.write_text(json.dumps(manifest(version, archive, sha256), indent=2) + "\n")
         print(command("gh", "release", "create", tag, archive, checksum, feed, "--repo", REPO, "--target", commit,
                       "--title", f"Multichat {version}", "--generate-notes").decode().strip())
     point_cask(CASK, version, sha256)

@@ -36,10 +36,10 @@ if (process.argv.length === 1 && fs.existsSync(path.join(dir, 'log'))) {
     log('feed ' + options.url)
     server.listen(0, '127.0.0.1', () => {
       setFeedURL.call(autoUpdater, { ...options, url: `http://127.0.0.1:${server.address().port}/` })
-      checkForUpdates.call(autoUpdater)
     })
   }
-  autoUpdater.checkForUpdates = () => {}
+  // 確かめる操作は、アプリ自身が始める。
+  autoUpdater.checkForUpdates = () => server.once('listening', () => setImmediate(() => checkForUpdates.call(autoUpdater)))
   autoUpdater.on('error', error => { log('refused ' + error.message); app.exit() })
   require('./main')
   const timer = setInterval(() => {

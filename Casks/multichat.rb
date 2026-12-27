@@ -13,7 +13,8 @@ cask "multichat" do
 
   app "Multichat.app"
 
-  uninstall quit: "com.yshrkume.multichat"
+  uninstall launchctl: "com.yshrkume.multichat.ShipIt",
+            quit:      "com.yshrkume.multichat"
 
   zap trash: [
     "~/Library/Application Support/Multichat",
