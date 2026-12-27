@@ -1,6 +1,6 @@
 cask "multichat" do
-  version "0.8.0"
-  sha256 "d20f2c1355018ed03352e30761d6b0b192969ba68117a344c9eaa05e05f10438"
+  version "0.8.1"
+  sha256 "caabcf829ce23e448be7d47a57041b2bbeae61fdd087d42ba6cf00271e26fe75"
 
   url "https://github.com/yshrkume/multichat/releases/download/v#{version}/Multichat-#{version}-arm64.zip"
   name "Multichat"
