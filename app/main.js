@@ -561,14 +561,13 @@ async function saveExport(payload) {
   const { filePath } = await dialog.showSaveDialog(win, { defaultPath: 'Multichat のログイン.multichat' })
   if (!filePath) return
   const code = newCode()
-  // 上書きでは元のファイルの権限が残り、失敗すると元のファイルも壊れる。
-  const written = filePath + '.new'
   try {
-    fs.rmSync(written, { force: true })
-    fs.writeFileSync(written, seal(payload, code), { mode: 0o600 })
-    fs.renameSync(written, filePath)
+    const sealed = seal(payload, code)
+    // 選んだファイルのほかを作ると、macOS がフォルダへの許可を求める。上書きでは元の権限が残るので、中身より先に絞る。
+    fs.writeFileSync(filePath, '')
+    fs.chmodSync(filePath, 0o600)
+    fs.writeFileSync(filePath, sealed)
   } catch {
-    fs.rmSync(written, { force: true })
     return dialog.showErrorBox('ログインを書き出せません', '保存場所と空き容量を確認してください。')
   }
   const { response } = await dialog.showMessageBox(win, {
