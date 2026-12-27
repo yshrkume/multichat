@@ -13,6 +13,7 @@ assert.equal(app.name, 'Multichat Verify')
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 const external = []
+let stalled = 0
 shell.openExternal = async url => { external.push(url) }
 const html = (body, headers) => new Response('<!doctype html><meta charset=utf-8>' + body, { headers: { 'Content-Type': 'text/html', ...headers } })
 app.on('session-created', created => {
@@ -24,6 +25,8 @@ app.on('session-created', created => {
     }
     // 本物と同じ COOP。別プロセスへ移るときに、動いている Worker のプロセスが使われる。
     if (site === 'test-two.slack.com') {
+      // 最初の1回は、本体へ移らずに止まる。
+      if (pass === 'first' && !stalled++) return html('')
       return html('<script>location.replace("https://app.slack.com/client/T2")</script>', { 'Cross-Origin-Opener-Policy': 'same-origin' })
     }
     if (site === 'app.slack.com') {
@@ -324,6 +327,8 @@ async function run() {
   await until('add Slack', async () => (await ids()).length === 7 && services().length === 7)
   const secondSlack = services().find(w => w !== slack && w.getURL().includes('slack.com'))
   await until('Slack client', () => secondSlack.getURL().endsWith('/client/T2') && !secondSlack.isLoading())
+  assert.equal(stalled, 2)
+  console.log('PASS stalled Slack entry page reloads by itself')
   await secondSlack.executeJavaScript('worker.then(() => navigator.serviceWorker.ready).then(() => true)')
   const capture = async (name, width) => {
     await delay(220)

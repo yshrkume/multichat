@@ -360,12 +360,28 @@ function openService(item) {
     if (isMainFrame && code !== -3) retry(service)
   })
   wc.on('render-process-gone', () => retry(service))
+  // Slack の入口のページは本体へ移るだけで、題名がない。まれにそこで止まり、白いまま残る。ログイン画面には題名がある。
+  let titled = false
+  let stalled
+  wc.on('page-title-updated', (_event, _title, explicit) => {
+    if (explicit) titled = true
+  })
+  wc.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) clearTimeout(stalled)
+  })
   wc.on('did-navigate', () => {
+    titled = false
     service.unread = null
     publish()
   })
   wc.on('did-finish-load', () => {
     if (service.retry) return
+    if (kind === 'slack' && !titled && wc.getURL() === startURL(service)) {
+      stalled = setTimeout(() => {
+        if (!titled) retry(service)
+      }, 5000)
+      return
+    }
     service.failures = 0
     service.status = ''
     publish()
