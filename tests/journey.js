@@ -153,7 +153,10 @@ async function run() {
     console.log('PASS Slack reports through a renderer its worker started')
     console.log('PASS restored order, selection and isolated accounts')
     await session.fromPartition('persist:' + order[4]).cookies.set({
-      url: 'https://mail.google.com/', name: 'sid', value: 'second', secure: true, httpOnly: true, expirationDate: 4e9
+      url: 'https://mail.google.com/', name: 'sid', value: 'google', secure: true, httpOnly: true, expirationDate: 4e9
+    })
+    await session.fromPartition('persist:chatwork').cookies.set({
+      url: 'https://www.chatwork.com/', name: 'sid', value: 'second', secure: true, httpOnly: true, expirationDate: 4e9
     })
     const messenger = services().find(w => w.getURL().startsWith('https://www.facebook.com/'))
     await messenger.executeJavaScript('localStorage.setItem("device", "yes")')
@@ -167,7 +170,7 @@ async function run() {
     assert.equal(fs.statSync(transferFile).mode & 0o777, 0o600)
     assert.ok(!fs.readFileSync(transferFile).includes('second'))
     assert.ok(!fs.existsSync(path.join(profile, 'transfer.pending')))
-    console.log('PASS exported every sign-in to one encrypted file')
+    console.log('PASS exported the sign-ins to one encrypted file')
     return
   }
   if (pass === 'receive') {
@@ -192,19 +195,18 @@ async function run() {
     const order = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))
     assert.deepEqual(await ids(), order)
     const jar = id => session.fromPartition('persist:' + id).cookies.get({ name: 'sid' })
-    const [cookie] = await jar(order[4])
+    const [cookie] = await jar('chatwork')
     assert.deepEqual([cookie.value, cookie.hostOnly, cookie.httpOnly, cookie.secure], ['second', true, true, true])
-    assert.deepEqual(await jar('gmail'), [])
+    assert.deepEqual(await jar(order[4]), [])
     const page = site => services().find(w => w.getURL().startsWith(site))
     await until('pages', () => page('https://discord.com/') && page('https://www.facebook.com/'))
     assert.equal(await page('https://discord.com/').executeJavaScript('localStorage.saved'), 'yes')
     assert.equal(await page('https://www.facebook.com/').executeJavaScript('localStorage.getItem("device")'), null)
-    console.log('PASS signed in on the other Mac, Messenger key left behind')
+    console.log('PASS signed in on the other Mac, Gmail sign-in and Messenger key left behind')
     return
   }
   if (pass === 'reopen') {
-    const id = JSON.parse(fs.readFileSync(path.join(evidence, 'order.json')))[4]
-    const [cookie] = await session.fromPartition('persist:' + id).cookies.get({ name: 'sid' })
+    const [cookie] = await session.fromPartition('persist:chatwork').cookies.get({ name: 'sid' })
     assert.equal(cookie?.value, 'second')
     assert.ok(cookie.expirationDate > Date.now() / 1000)
     assert.deepEqual(messages, [])

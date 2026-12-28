@@ -88,7 +88,7 @@ To build an app for `/Applications`, you need macOS 27 and a Developer ID Applic
 | Open Multichat when you start your Mac | Multichat menu → ログイン時に開く |
 | Quit | ⌘Q. Closing the window keeps Multichat running. |
 
-The export is one encrypted file, and Multichat shows its code once. Anyone with both can use your accounts, so delete the file after you import it. Importing replaces the accounts and sign-ins on that Mac. A service may still ask you to sign in, and Messenger may ask for the PIN of your encrypted chats.
+The export is one encrypted file, and Multichat shows its code once. Anyone with both can use your accounts, so delete the file after you import it. Importing replaces the accounts and sign-ins on that Mac. Gmail keeps its settings and position in the list. Sign in to Gmail on the new Mac, even when importing an older export. Google cookies are excluded even if you used Google to sign in to Slack or another service. Other services may still ask you to sign in, and Messenger may ask for the PIN of your encrypted chats.
 
 Search opens the column and shows each account's name and shortcut:
 

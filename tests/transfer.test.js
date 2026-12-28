@@ -63,9 +63,9 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   store(from, second.id, 'discord token')
   store(from, 'messenger', 'device key')
   fs.writeFileSync(path.join(from, 'Partitions/slack/Local Storage/leveldb/.DS_Store'), '')
-  const cookie = { name: 'sid', value: 'v', domain: 'mail.google.com', hostOnly: true, path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9 }
-  const wide = { ...cookie, name: 'wide', domain: '.google.com', hostOnly: false }
-  const source = sessions({ gmail: [cookie, wide, { ...cookie, name: 'plain', secure: false }, { ...cookie, name: 'refused' }] })
+  const cookie = { name: 'sid', value: 'v', domain: 'www.chatwork.com', hostOnly: true, path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9 }
+  const wide = { ...cookie, name: 'wide', domain: '.chatwork.com', hostOnly: false }
+  const source = sessions({ chatwork: [cookie, wide, { ...cookie, name: 'plain', secure: false }, { ...cookie, name: 'refused' }] })
   const payload = JSON.parse(JSON.stringify(await pack(from, source.of)))
 
   const to = profile(t)
@@ -93,14 +93,49 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   assert.equal(fs.readFileSync(path.join(saved(second.id), '000003.log'), 'utf8'), 'discord token')
   assert.ok(!fs.existsSync(path.join(saved('slack'), 'LOCK')))
   assert.ok(!fs.existsSync(saved('messenger')))
-  const [host, domain, plain] = target.jars.get('gmail')
+  const [host, domain, plain] = target.jars.get('chatwork')
   assert.deepEqual(host, {
-    url: 'https://mail.google.com/', name: 'sid', value: 'v', path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9
+    url: 'https://www.chatwork.com/', name: 'sid', value: 'v', path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9
   })
-  assert.equal(plain.url, 'https://mail.google.com/')
+  assert.equal(plain.url, 'https://www.chatwork.com/')
   assert.equal(plain.secure, false)
-  assert.equal(domain.domain, '.google.com')
-  assert.equal(domain.url, 'https://google.com/')
+  assert.equal(domain.domain, '.chatwork.com')
+  assert.equal(domain.url, 'https://chatwork.com/')
+})
+
+test('Gmail は並び順だけを移し、ログインは書き出さない', async t => {
+  const from = profile(t)
+  const state = load(from)
+  const second = add(state, 'gmail')
+  save(from, state)
+  const cookie = { name: 'sid', value: 'v', domain: '.google.com', hostOnly: false, path: '/', secure: true }
+  const source = sessions({ gmail: [cookie], [second.id]: [cookie], chatwork: [{ ...cookie, domain: '.chatwork.com' }] })
+  const payload = JSON.parse(JSON.stringify(await pack(from, source.of)))
+  assert.deepEqual(payload.accounts.gmail.cookies, [])
+  assert.deepEqual(payload.accounts[second.id].cookies, [])
+
+  // 旧版のファイルには Gmail の Cookie が含まれる。
+  payload.accounts.gmail.cookies = [cookie]
+  payload.accounts[second.id].cookies = [{ ...cookie, domain: 'mail.google.com' }]
+
+  const to = profile(t)
+  const target = sessions()
+  assert.equal(await unpack(to, payload, target.of, () => {}), 0)
+  assert.deepEqual(load(to).items, state.items)
+  assert.deepEqual([...target.jars.keys()], ['chatwork'])
+})
+
+test('Slack の書き出しと旧版からの取り込みで、外部のログイン先の Cookie を除く', async t => {
+  const cookie = domain => ({ name: 'example', value: 'test', path: '/', domain, secure: true })
+  const own = ['.slack.com', 'app.slack.com'].map(cookie)
+  const mixed = [...own, ...['.google.com', 'accounts.google.com', 'notslack.com', 'slack.com.example'].map(cookie)]
+  const payload = await pack(profile(t), sessions({ slack: mixed }).of)
+  assert.deepEqual(payload.accounts.slack.cookies, own)
+
+  payload.accounts.slack.cookies = mixed
+  const target = sessions()
+  assert.equal(await unpack(profile(t), payload, target.of, () => {}), 0)
+  assert.deepEqual(target.jars.get('slack').map(c => c.domain), own.map(c => c.domain))
 })
 
 test('削除したアカウントは、移した先でも戻らない', async t => {

@@ -640,8 +640,8 @@ async function restartWith(job) {
 async function exportLogins() {
   showWindow()
   const { response } = await dialog.showMessageBox(win, {
-    message: '全アカウントのログインを書き出しますか？',
-    detail: 'Multichat を開き直してから、暗号化したファイルの保存先を聞きます。ファイルとコードがそろうと誰でもログインできるので、取り込んだらファイルを消してください。',
+    message: 'ログインを書き出しますか？',
+    detail: 'Gmail のログインは書き出しません。新しい Mac でログインしてください。\n\nMultichat を開き直してから、暗号化したファイルの保存先を聞きます。ファイルとコードがそろうと誰でもログインできるので、取り込んだらファイルを消してください。',
     buttons: ['開き直して書き出す', 'キャンセル'], cancelId: 1
   })
   if (!response) restartWith({})
