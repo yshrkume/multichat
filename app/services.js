@@ -1,6 +1,7 @@
 'use strict'
 
 // storage: ログインを Cookie だけでなく localStorage にも置くサービス。
+// renews: 使っている間にログインの Cookie を更新し続け、古い写しを無効にするサービス。2台で使うと片方が切れるので、移さない。
 // Messenger は端末ごとの暗号鍵を持つので、Cookie だけを移し、鍵は新しい Mac で作らせる。
 const services = {
   slack: {
@@ -9,7 +10,7 @@ const services = {
     files: 'https://files.slack.com'
   },
   gmail: {
-    label: 'Gmail', origin: 'https://mail.google.com',
+    label: 'Gmail', origin: 'https://mail.google.com', renews: true,
     login: /^https:\/\/accounts\.(?:google|youtube)\.com\//
   },
   chatwork: {

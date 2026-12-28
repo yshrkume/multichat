@@ -63,9 +63,9 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   store(from, second.id, 'discord token')
   store(from, 'messenger', 'device key')
   fs.writeFileSync(path.join(from, 'Partitions/slack/Local Storage/leveldb/.DS_Store'), '')
-  const cookie = { name: 'sid', value: 'v', domain: 'mail.google.com', hostOnly: true, path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9 }
-  const wide = { ...cookie, name: 'wide', domain: '.google.com', hostOnly: false }
-  const source = sessions({ gmail: [cookie, wide, { ...cookie, name: 'plain', secure: false }, { ...cookie, name: 'refused' }] })
+  const cookie = { name: 'sid', value: 'v', domain: 'www.chatwork.com', hostOnly: true, path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9 }
+  const wide = { ...cookie, name: 'wide', domain: '.chatwork.com', hostOnly: false }
+  const source = sessions({ chatwork: [cookie, wide, { ...cookie, name: 'plain', secure: false }, { ...cookie, name: 'refused' }] })
   const payload = JSON.parse(JSON.stringify(await pack(from, source.of)))
 
   const to = profile(t)
@@ -93,14 +93,14 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   assert.equal(fs.readFileSync(path.join(saved(second.id), '000003.log'), 'utf8'), 'discord token')
   assert.ok(!fs.existsSync(path.join(saved('slack'), 'LOCK')))
   assert.ok(!fs.existsSync(saved('messenger')))
-  const [host, domain, plain] = target.jars.get('gmail')
+  const [host, domain, plain] = target.jars.get('chatwork')
   assert.deepEqual(host, {
-    url: 'https://mail.google.com/', name: 'sid', value: 'v', path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9
+    url: 'https://www.chatwork.com/', name: 'sid', value: 'v', path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: 4e9
   })
-  assert.equal(plain.url, 'https://mail.google.com/')
+  assert.equal(plain.url, 'https://www.chatwork.com/')
   assert.equal(plain.secure, false)
-  assert.equal(domain.domain, '.google.com')
-  assert.equal(domain.url, 'https://google.com/')
+  assert.equal(domain.domain, '.chatwork.com')
+  assert.equal(domain.url, 'https://chatwork.com/')
 })
 
 test('Gmail は並び順だけを移し、ログインは書き出さない', async t => {

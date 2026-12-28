@@ -60,7 +60,9 @@ async function pack(dir, sessionOf) {
     }
     accounts[id] = { files }
   }
-  for (const { id } of items) accounts[id].cookies = await sessionOf(id).cookies.get({})
+  for (const { id, kind } of items) {
+    accounts[id].cookies = services[kind].renews ? [] : await sessionOf(id).cookies.get({})
+  }
   return { items, workspace: items.find(item => item.id === 'slack')?.workspace ?? '', accounts }
 }
 
