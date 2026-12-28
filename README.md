@@ -47,16 +47,16 @@ To remove it, run `brew uninstall --cask yshrkume/multichat/multichat`. Add `--z
 
 ## How it compares with Ferdium
 
-Seven simulated chat pages on a Mac mini (M4 Pro, macOS 27.0.1). Each value is the median of five runs of Multichat 0.3.0 and Ferdium 7.2.3.
+We alternated between Multichat 0.8.1 and Ferdium 7.2.3 on a Mac mini (M4 Pro, macOS 27.0.1). Each app displayed the same seven simulated chats at 1280 × 800 pixels per page. The table shows the median of five runs per app.
 
 | | Ferdium | Multichat |
 |---|---:|---:|
-| Memory | 2,107 MiB | 1,453 MiB |
-| Time to switch services (p95) | 78.9 ms | 57.7 ms |
-| Launch | 2.10 s | 0.74 s |
-| CPU while idle (share of one core) | 10.4% | 2.9% |
+| Memory | 2,112 MiB | 1,450 MiB |
+| Time to switch services (p95) | 78.7 ms | 50.3 ms |
+| Launch | 2.03 s | 0.74 s |
+| CPU while idle (share of one core) | 10.1% | 2.8% |
 
-Runs disturbed by other work on the Mac were left out. Newer versions and real accounts may give different numbers.
+Each run included 100 service switches and 60 seconds of idle CPU measurement after a 30-second wait. We calculated the 95th percentile (p95) for each run. We excluded two of seven pairs of runs because of other activity on the Mac. Results may differ with real accounts.
 
 ## Run from source
 
