@@ -111,13 +111,31 @@ test('Gmail は並び順だけを移し、ログインは書き出さない', as
   const cookie = { name: 'sid', value: 'v', domain: '.google.com', hostOnly: false, path: '/', secure: true }
   const source = sessions({ gmail: [cookie], [second.id]: [cookie], chatwork: [{ ...cookie, domain: '.chatwork.com' }] })
   const payload = JSON.parse(JSON.stringify(await pack(from, source.of)))
-  assert.ok(!JSON.stringify(payload).includes('google.com'))
+  assert.deepEqual(payload.accounts.gmail.cookies, [])
+  assert.deepEqual(payload.accounts[second.id].cookies, [])
+
+  // 旧版のファイルには Gmail の Cookie が含まれる。
+  payload.accounts.gmail.cookies = [cookie]
+  payload.accounts[second.id].cookies = [{ ...cookie, domain: 'mail.google.com' }]
 
   const to = profile(t)
   const target = sessions()
   assert.equal(await unpack(to, payload, target.of, () => {}), 0)
   assert.deepEqual(load(to).items, state.items)
   assert.deepEqual([...target.jars.keys()], ['chatwork'])
+})
+
+test('Slack の書き出しと旧版からの取り込みで、外部のログイン先の Cookie を除く', async t => {
+  const cookie = domain => ({ name: 'example', value: 'test', path: '/', domain, secure: true })
+  const own = ['.slack.com', 'app.slack.com'].map(cookie)
+  const mixed = [...own, ...['.google.com', 'accounts.google.com', 'notslack.com', 'slack.com.example'].map(cookie)]
+  const payload = await pack(profile(t), sessions({ slack: mixed }).of)
+  assert.deepEqual(payload.accounts.slack.cookies, own)
+
+  payload.accounts.slack.cookies = mixed
+  const target = sessions()
+  assert.equal(await unpack(profile(t), payload, target.of, () => {}), 0)
+  assert.deepEqual(target.jars.get('slack').map(c => c.domain), own.map(c => c.domain))
 })
 
 test('削除したアカウントは、移した先でも戻らない', async t => {

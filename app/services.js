@@ -1,24 +1,24 @@
 'use strict'
 
 // storage: ログインを Cookie だけでなく localStorage にも置くサービス。
-// renews: 使っている間にログインの Cookie を更新し続け、古い写しを無効にするサービス。2台で使うと片方が切れるので、移さない。
+// cookieDomain: 移行を許す自社ドメイン。指定しないサービスは新しい Mac でログインする。
 // Messenger は端末ごとの暗号鍵を持つので、Cookie だけを移し、鍵は新しい Mac で作らせる。
 const services = {
   slack: {
-    label: 'Slack', origin: 'https://app.slack.com', storage: true,
+    label: 'Slack', cookieDomain: 'slack.com', origin: 'https://app.slack.com', storage: true,
     login: /^https:\/\/(?:[a-z0-9-]+\.)?slack\.com\//,
     files: 'https://files.slack.com'
   },
   gmail: {
-    label: 'Gmail', origin: 'https://mail.google.com', renews: true,
+    label: 'Gmail', origin: 'https://mail.google.com',
     login: /^https:\/\/accounts\.(?:google|youtube)\.com\//
   },
   chatwork: {
-    label: 'Chatwork', origin: 'https://www.chatwork.com',
+    label: 'Chatwork', cookieDomain: 'chatwork.com', origin: 'https://www.chatwork.com',
     login: /^https:\/\/auth\.chatwork\.com\//
   },
-  discord: { label: 'Discord', origin: 'https://discord.com', path: '/app', storage: true },
-  messenger: { label: 'Messenger', origin: 'https://www.facebook.com', path: '/messages/' }
+  discord: { label: 'Discord', cookieDomain: 'discord.com', origin: 'https://discord.com', path: '/app', storage: true },
+  messenger: { label: 'Messenger', cookieDomain: 'facebook.com', origin: 'https://www.facebook.com', path: '/messages/' }
 }
 
 function workspaceName(value) {

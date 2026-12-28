@@ -46,6 +46,13 @@ function unseal(data, code) {
 
 const partition = (dir, id) => path.join(dir, 'Partitions', id)
 
+// 旧版のファイルにも外部の認証先の Cookie が含まれ得るため、両方向で絞る。
+function serviceCookies(kind, cookies) {
+  const root = services[kind].cookieDomain
+  if (!root) return []
+  return cookies.filter(({ domain }) => domain === root || domain?.endsWith('.' + root))
+}
+
 // ページを開く前に呼ぶ。Discord は閉じるときにログインを保存領域へ書き戻すので、動作中の写しでは足りない。
 async function pack(dir, sessionOf) {
   const { items } = load(dir)
@@ -61,7 +68,9 @@ async function pack(dir, sessionOf) {
     accounts[id] = { files }
   }
   for (const { id, kind } of items) {
-    accounts[id].cookies = services[kind].renews ? [] : await sessionOf(id).cookies.get({})
+    accounts[id].cookies = services[kind].cookieDomain
+      ? serviceCookies(kind, await sessionOf(id).cookies.get({}))
+      : []
   }
   return { items, workspace: items.find(item => item.id === 'slack')?.workspace ?? '', accounts }
 }
@@ -124,9 +133,9 @@ async function unpack(dir, { items, workspace, accounts }, sessionOf, discard) {
     }
   }
   let failed = 0
-  for (const { id } of state.items) {
+  for (const { id, kind } of state.items) {
     const { cookies } = sessionOf(id)
-    for (const cookie of accounts[id]?.cookies ?? []) {
+    for (const cookie of serviceCookies(kind, accounts[id]?.cookies ?? [])) {
       await cookies.set(cookieDetails(cookie)).catch(() => failed++)
     }
     await cookies.flushStore()
