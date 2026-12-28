@@ -103,6 +103,23 @@ test('並び順、Cookie、Slack と Discord の保存領域を移し、Messenge
   assert.equal(domain.url, 'https://google.com/')
 })
 
+test('Gmail は並び順だけを移し、ログインは書き出さない', async t => {
+  const from = profile(t)
+  const state = load(from)
+  const second = add(state, 'gmail')
+  save(from, state)
+  const cookie = { name: 'sid', value: 'v', domain: '.google.com', hostOnly: false, path: '/', secure: true }
+  const source = sessions({ gmail: [cookie], [second.id]: [cookie], chatwork: [{ ...cookie, domain: '.chatwork.com' }] })
+  const payload = JSON.parse(JSON.stringify(await pack(from, source.of)))
+  assert.ok(!JSON.stringify(payload).includes('google.com'))
+
+  const to = profile(t)
+  const target = sessions()
+  assert.equal(await unpack(to, payload, target.of, () => {}), 0)
+  assert.deepEqual(load(to).items, state.items)
+  assert.deepEqual([...target.jars.keys()], ['chatwork'])
+})
+
 test('削除したアカウントは、移した先でも戻らない', async t => {
   const from = profile(t)
   const state = load(from)
